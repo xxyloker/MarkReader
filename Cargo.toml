@@ -1,0 +1,71 @@
+[package]
+name = "markreader"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "MarkReader —— 参考 Typora 的 GPUI 原生 Markdown 编辑器"
+authors = ["MarkReader"]
+
+[lib]
+name = "markreader"
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "markreader"
+path = "src/main.rs"
+
+[features]
+default = [
+    "tree-sitter-markdown",
+    "tree-sitter-markdown-inline",
+    "tree-sitter-rust",
+    "tree-sitter-python",
+    "tree-sitter-javascript",
+    "tree-sitter-typescript",
+    "tree-sitter-bash",
+    "tree-sitter-yaml",
+    "tree-sitter-toml",
+    "tree-sitter-html",
+    "tree-sitter-css",
+    "tree-sitter-go",
+    "tree-sitter-c",
+]
+driver = ["gpui-kit/driver"]
+tree-sitter-markdown = ["gpui-kit/tree-sitter-markdown"]
+tree-sitter-markdown-inline = ["gpui-kit/tree-sitter-markdown-inline"]
+tree-sitter-rust = ["gpui-kit/tree-sitter-rust"]
+tree-sitter-python = ["gpui-kit/tree-sitter-python"]
+tree-sitter-javascript = ["gpui-kit/tree-sitter-javascript"]
+tree-sitter-typescript = ["gpui-kit/tree-sitter-typescript"]
+
+tree-sitter-bash = ["gpui-kit/tree-sitter-bash"]
+tree-sitter-yaml = ["gpui-kit/tree-sitter-yaml"]
+tree-sitter-toml = ["gpui-kit/tree-sitter-toml"]
+tree-sitter-html = ["gpui-kit/tree-sitter-html"]
+tree-sitter-css = ["gpui-kit/tree-sitter-css"]
+tree-sitter-go = ["gpui-kit/tree-sitter-go"]
+tree-sitter-c = ["gpui-kit/tree-sitter-c"]
+
+[dependencies]
+gpui-kit = { version = "1.1", features = ["tree-sitter"] }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+notify = "9"
+image = { version = "0.25", default-features = false, features = ["png"] }
+printpdf = { version = "0.7", features = ["font_subsetting"] }
+ttf-parser = "0.25"
+
+[dev-dependencies]
+gpui-kit = { version = "1.1", features = ["test-support"] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[lints.clippy]
+too_many_lines = "warn"
+cognitive_complexity = "warn"

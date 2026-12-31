@@ -1,0 +1,11 @@
+# Rust 构建产物
+/target
+/release
+
+# 本机 Linux 依赖符号链接（见 README「Linux 本机说明」）
+/.cargo/lib/
+
+# 编辑器临时文件
+*.swp
+*~
+.DS_Store

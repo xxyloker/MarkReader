@@ -1,0 +1,7 @@
+# 本机 Linux 开发环境配置（.cargo 下除 config.toml 外的文件不入库）。
+[env]
+# 本机未安装 fontconfig 开发包/pkg-config，改用运行时 dlopen。
+RUST_FONTCONFIG_DLOPEN = "1"
+# 系统缺少 libxcb / libxkbcommon 的开发符号链接，
+# 从 .cargo/lib 中的符号链接链接运行时库。
+LIBRARY_PATH = { value = ".cargo/lib", relative = true }
