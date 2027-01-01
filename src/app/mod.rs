@@ -17,8 +17,8 @@ use gpui_kit::component::input::{EditorState, InputEvent};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyWindowHandle, Context, Entity, PathPromptOptions, PromptLevel, SharedString, Subscription,
-    Task, Window, div, rgb,
+    AnyWindowHandle, Context, Entity, PathPromptOptions, PromptButton, PromptLevel, SharedString,
+    Subscription, Task, Window, WindowBounds, div, rgb,
 };
 
 use crate::actions::*;
@@ -143,6 +143,8 @@ pub struct MarkReaderApp {
     close_prompting: bool,
     close_hook_installed: bool,
     window_handle: Option<AnyWindowHandle>,
+    /// 最近一帧的窗口几何，写入 `config.json` 供下次启动恢复
+    window_geometry: Option<config::WindowGeometry>,
     /// 外部文件监听与轮询
     fs_watcher: fs::FsWatcher,
     /// 正在进行外部变更检查的文档（避免重复弹窗）
@@ -213,6 +215,7 @@ impl MarkReaderApp {
             close_prompting: false,
             close_hook_installed: false,
             window_handle: None,
+            window_geometry: None,
             fs_watcher: fs::FsWatcher::new(),
             external_checks: HashSet::new(),
             suppress_editor_sync: None,
@@ -249,7 +252,7 @@ impl MarkReaderApp {
             }
         }
 
-        app.refresh_watch_targets();
+        app.refresh_watch_targets(cx);
         app.spawn_watcher_poll(cx);
         app.spawn_scroll_poll(cx);
         app
@@ -351,7 +354,7 @@ impl MarkReaderApp {
         if activate {
             self.activate_index(index, window, cx);
         }
-        self.refresh_watch_targets();
+        self.refresh_watch_targets(cx);
         self.save_config(cx);
         cx.notify();
     }
@@ -382,7 +385,11 @@ impl MarkReaderApp {
             PromptLevel::Warning,
             &format!("「{title}」有未保存的更改"),
             Some("关闭前是否保存？"),
-            &["保存", "不保存", "取消"],
+            &[
+                PromptButton::ok("保存"),
+                PromptButton::new("不保存"),
+                PromptButton::cancel("取消"),
+            ],
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -422,7 +429,7 @@ impl MarkReaderApp {
         if let Some(active) = self.workspace.active {
             self.activate_index(active, window, cx);
         }
-        self.refresh_watch_targets();
+        self.refresh_watch_targets(cx);
         self.save_config(cx);
         cx.notify();
     }
@@ -656,7 +663,7 @@ impl MarkReaderApp {
             self.workspace.refresh_tree();
             self.workspace.expand_to(&path);
         }
-        self.refresh_watch_targets();
+        self.refresh_watch_targets(cx);
         self.set_notice(i18n::NOTICE_SAVED, false, cx);
         if close_after {
             self.close_tab_now(index, window, cx);
@@ -679,6 +686,7 @@ impl MarkReaderApp {
         let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
         cx.spawn_in(window, async move |this, cx| match rx.await {
             Ok(Ok(Some(path))) => {
+                let path = ensure_extension(path, "html");
                 let result = fs::write_atomic(&path, &html);
                 let _ = this.update(cx, |app, cx| match result {
                     Ok(()) => app.set_notice(i18n::NOTICE_EXPORTED, false, cx),
@@ -782,7 +790,7 @@ impl MarkReaderApp {
     fn set_folder(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
         let folder = folder.map(|path| fs::normalize_path(&path));
         self.workspace.set_folder(folder);
-        self.refresh_watch_targets();
+        self.refresh_watch_targets(cx);
         self.save_config(cx);
         cx.notify();
     }
@@ -977,6 +985,7 @@ impl MarkReaderApp {
             custom_theme: self.config.custom_theme.clone(),
             keybindings: self.config.keybindings.clone(),
             recent: self.workspace.recent.clone(),
+            window: self.window_geometry,
         };
         let result = config::save(&config);
         self.config = config;
@@ -1264,7 +1273,7 @@ impl MarkReaderApp {
     // ------------------------------------------------------------------
 
     /// 重新计算监听目标（工作区递归监听 + 工作区外的已打开文件监听父目录）。
-    fn refresh_watch_targets(&mut self) {
+    fn refresh_watch_targets(&mut self, cx: &mut Context<Self>) {
         let files: Vec<PathBuf> = self
             .workspace
             .docs
@@ -1275,7 +1284,8 @@ impl MarkReaderApp {
             .fs_watcher
             .set_targets(self.workspace.folder.as_deref(), &files)
         {
-            eprintln!("markreader: {err}");
+            // Windows 下 release 无控制台，监听失败必须告知用户
+            self.set_error(err, cx);
         }
     }
 
@@ -1332,13 +1342,17 @@ impl MarkReaderApp {
                 change.path.starts_with(folder) || normalized.starts_with(folder)
             });
             if in_folder {
-                // 结构变化（新建 / 删除 / 重命名）刷新文件树；
+                // 结构变化（新建 / 删除 / 重命名）刷新文件树；但树里已有且磁盘仍存在的
+                // 文件不用重扫：自动保存的原子写入会在已存在文档上产生 rename 结构事件。
+                let known =
+                    crate::workspace::tree::contains_path(&self.workspace.tree, &normalized);
+                let structural = change.structure && !(known && change.path.exists());
                 // 某些后端会把新建文件先报成内容修改，因此树里没有的
                 // Markdown 文件也视为新增。
                 let unknown_markdown = !change.structure
                     && crate::workspace::tree::is_markdown(&change.path)
-                    && !crate::workspace::tree::contains_path(&self.workspace.tree, &normalized);
-                if change.structure || unknown_markdown {
+                    && !known;
+                if structural || unknown_markdown {
                     tree_dirty = true;
                 }
             }
@@ -1458,7 +1472,18 @@ impl MarkReaderApp {
     // 窗口关闭：脏文档确认
     // ------------------------------------------------------------------
 
+    /// 主动关窗（关闭按钮、退出快捷键）：先过脏文档确认，确认后才真正关窗。
+    ///
+    /// `Window::remove_window` 不经过 `on_window_should_close`，直接调会丢未保存内容。
+    pub(super) fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.on_should_close(window, cx) {
+            window.remove_window();
+        }
+    }
+
     fn on_should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // 关窗前落盘窗口几何（尺寸 / 位置 / 最大化），下次启动恢复
+        self.save_config(cx);
         if !self.workspace.has_dirty() {
             return true;
         }
@@ -1470,7 +1495,11 @@ impl MarkReaderApp {
             PromptLevel::Warning,
             i18n::NOTICE_UNSAVED_BEFORE_EXIT,
             Some("关闭前是否保存所有更改？"),
-            &["保存", "不保存", "取消"],
+            &[
+                PromptButton::ok("保存"),
+                PromptButton::new("不保存"),
+                PromptButton::cancel("取消"),
+            ],
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -1538,6 +1567,21 @@ fn ensure_extension(mut path: PathBuf, extension: &str) -> PathBuf {
     path
 }
 
+/// 把当前窗口几何转成可持久化结构（最大化时保留还原尺寸）。
+fn window_geometry(bounds: WindowBounds) -> config::WindowGeometry {
+    let (inner, maximized) = match bounds {
+        WindowBounds::Maximized(inner) => (inner, true),
+        WindowBounds::Windowed(inner) | WindowBounds::Fullscreen(inner) => (inner, false),
+    };
+    config::WindowGeometry {
+        x: inner.origin.x.into(),
+        y: inner.origin.y.into(),
+        width: inner.size.width.into(),
+        height: inner.size.height.into(),
+        maximized,
+    }
+}
+
 impl Render for MarkReaderApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.close_hook_installed {
@@ -1551,6 +1595,7 @@ impl Render for MarkReaderApp {
         if self.window_handle.is_none() {
             self.window_handle = Some(window.window_handle());
         }
+        self.window_geometry = Some(window_geometry(window.window_bounds()));
 
         let pal = self.palette();
         let maximized = window.is_maximized();
@@ -1620,8 +1665,8 @@ impl Render for MarkReaderApp {
             .on_action(cx.listener(|this, _: &ZoomReset, _window, cx| {
                 this.set_font_size(DEFAULT_FONT_SIZE, cx);
             }))
-            .on_action(cx.listener(|_this, _: &Quit, window, _cx| {
-                window.remove_window();
+            .on_action(cx.listener(|this, _: &Quit, window, cx| {
+                this.request_close(window, cx);
             }))
             .child(self.render_topbar(maximized, cx))
             .child(self.render_body(window, cx))

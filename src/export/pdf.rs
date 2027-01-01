@@ -47,7 +47,17 @@ fn bottom_limit_pt() -> f32 {
     page_height_pt() - mm_to_pt(MARGIN_BOTTOM_MM)
 }
 
-/// 候选字体：优先同时覆盖中英文的字体。
+/// Windows 字体文件名（相对 `%WINDIR%/Fonts`）：不写死盘符，系统盘不是 C: 时也能找到。
+const WINDOWS_FONT_FILES: &[&str] = &[
+    "msyh.ttc",
+    "msyh.ttf",
+    "Deng.ttf",
+    "simhei.ttf",
+    "simsun.ttc",
+    "arial.ttf",
+];
+
+/// 候选字体：优先同时覆盖中英文的字体（非 Windows 路径）。
 const FONT_CANDIDATES: &[&str] = &[
     // Linux
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
@@ -59,12 +69,6 @@ const FONT_CANDIDATES: &[&str] = &[
     "/usr/share/fonts/truetype/droid/DroidSansFallback.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    // Windows
-    "C:/Windows/Fonts/msyh.ttc",
-    "C:/Windows/Fonts/msyh.ttf",
-    "C:/Windows/Fonts/simhei.ttf",
-    "C:/Windows/Fonts/simsun.ttc",
-    "C:/Windows/Fonts/arial.ttf",
     // macOS
     "/System/Library/Fonts/PingFang.ttc",
     "/System/Library/Fonts/STHeiti Light.ttc",
@@ -88,7 +92,14 @@ fn find_font() -> Result<(Vec<u8>, String), String> {
 
     let mut fallback_coverage: Option<(Vec<u8>, String)> = None;
     let mut fallback_any: Option<(Vec<u8>, String)> = None;
-    for path in FONT_CANDIDATES.iter().map(PathBuf::from) {
+    let windir = std::env::var_os("WINDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("C:/Windows"));
+    let candidates = WINDOWS_FONT_FILES
+        .iter()
+        .map(move |name| windir.join("Fonts").join(name))
+        .chain(FONT_CANDIDATES.iter().map(PathBuf::from));
+    for path in candidates {
         if !path.is_file() {
             continue;
         }
@@ -116,7 +127,7 @@ fn find_font() -> Result<(Vec<u8>, String), String> {
         return Ok(info);
     }
     Err(
-        "找不到可用于 PDF 导出的字体，请安装中文字体（如 Noto Sans CJK / Droid Sans Fallback）或设置环境变量 MARKREADER_PDF_FONT 指向 TTF 字体文件"
+        "找不到可用于 PDF 导出的字体：请安装中文字体（Windows：微软雅黑 / 黑体 / 宋体，Linux：Noto Sans CJK / Droid Sans Fallback，macOS：PingFang）或设置环境变量 MARKREADER_PDF_FONT 指向 TTF 字体文件"
             .to_string(),
     )
 }

@@ -8,16 +8,17 @@ pub use watcher::{FsChange, FsWatcher};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-/// 读取文本文件；非 UTF-8 内容按 UTF-8 有损解码，避免直接打不开。
+/// 读取文本文件；非 UTF-8 内容直接报错，不做有损解码。
+///
+/// 有损解码会把 GBK / UTF-16 文件换成 `U+FFFD` 后再写回，原文永久丢失。
 pub fn read_file(path: &Path) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|err| format!("无法读取 {}：{err}", path.display()))?;
-    match String::from_utf8(bytes) {
-        Ok(text) => Ok(text),
-        Err(err) => {
-            let lossy = String::from_utf8_lossy(err.as_bytes()).into_owned();
-            Ok(lossy)
-        }
-    }
+    String::from_utf8(bytes).map_err(|_| {
+        format!(
+            "无法打开 {}：不是 UTF-8 文本（可能是 GBK 或 UTF-16 编码）",
+            path.display()
+        )
+    })
 }
 
 /// 原子写入：先写同目录下的临时文件，再重命名覆盖目标文件，
@@ -56,7 +57,24 @@ pub fn write_bytes_atomic(path: &Path, content: &[u8]) -> Result<(), String> {
         return Err(format!("无法写入 {}：{err}", path.display()));
     }
 
-    if let Err(err) = std::fs::rename(&temp_path, path) {
+    // Windows 下目标文件可能被杀软 / 其它程序短暂占用，重试几次再报错。
+    const RENAME_RETRIES: u32 = 3;
+    let mut rename_err = None;
+    for attempt in 1..=RENAME_RETRIES {
+        match std::fs::rename(&temp_path, path) {
+            Ok(()) => {
+                rename_err = None;
+                break;
+            }
+            Err(err) => {
+                rename_err = Some(err);
+                if attempt < RENAME_RETRIES {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            }
+        }
+    }
+    if let Some(err) = rename_err {
         let _ = std::fs::remove_file(&temp_path);
         return Err(format!("无法保存 {}：{err}", path.display()));
     }
@@ -64,8 +82,21 @@ pub fn write_bytes_atomic(path: &Path, content: &[u8]) -> Result<(), String> {
 }
 
 /// 路径规范化：存在则取真实路径，否则保持原样。
+///
+/// Windows 的 `canonicalize` 返回 `\\?\C:\...` 扩展长度形式，
+/// 这一前缀会漏到状态条、最近文件与 `config.json`，因此统一去掉。
 pub fn normalize_path(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let Some(text) = path.to_str() else {
+        return path;
+    };
+    let Some(rest) = text.strip_prefix(r"\\?\") else {
+        return path;
+    };
+    match rest.strip_prefix(r"UNC\") {
+        Some(unc) => PathBuf::from(format!(r"\\{unc}")),
+        None => PathBuf::from(rest),
+    }
 }
 
 /// 文件名（含扩展名）。

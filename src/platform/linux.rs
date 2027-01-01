@@ -13,6 +13,11 @@ pub fn titlebar_leading_inset() -> f32 {
     0.0
 }
 
+/// 标记标题栏可拖动区域：Linux 由 `Window::start_window_move` 处理，无需额外标记。
+pub fn titlebar_drag_area<E>(element: E) -> E {
+    element
+}
+
 /// 配置 Linux 窗口：客户端装饰 + 自绘透明标题栏。
 pub fn configure_window(options: &mut WindowOptions, title: &str) {
     options.window_decorations = Some(WindowDecorations::Client);
@@ -31,7 +36,13 @@ pub fn handle_titlebar_double_click(window: &mut Window) {
 }
 
 /// 渲染 Linux 窗口控制按钮（最小化 / 最大化 / 关闭）。
-pub fn render_window_controls(pal: &Palette, maximized: bool) -> Vec<AnyElement> {
+///
+/// `on_close` 由应用提供，先过脏文档确认再关窗（直接 `remove_window` 会跳过确认）。
+pub fn render_window_controls(
+    pal: &Palette,
+    maximized: bool,
+    on_close: impl Fn(&mut Window, &mut App) + 'static,
+) -> Vec<AnyElement> {
     vec![
         window_control(pal, "win-min", "—", "最小化", false, |window, _cx| {
             window.minimize_window()
@@ -40,12 +51,12 @@ pub fn render_window_controls(pal: &Palette, maximized: bool) -> Vec<AnyElement>
             pal,
             "win-max",
             if maximized { "❐" } else { "□" },
-            "最大化",
+            if maximized { "还原" } else { "最大化" },
             false,
             |window, _cx| window.zoom_window(),
         ),
-        window_control(pal, "win-close", "×", "关闭", true, |window, _cx| {
-            window.remove_window()
+        window_control(pal, "win-close", "×", "关闭", true, move |window, cx| {
+            on_close(window, cx)
         }),
     ]
 }

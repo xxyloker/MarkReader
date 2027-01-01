@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, KeyBinding, WindowBounds, WindowOptions, px, size};
+use gpui_kit::{App, Bounds, KeyBinding, WindowBounds, WindowOptions, point, px, size};
 
 use markreader::actions::*;
 use markreader::app::MarkReaderApp;
@@ -29,10 +29,26 @@ fn main() {
                 .map(|theme| theme.resolve(theme_palette(dark)));
             theme::apply_theme_with_palette(dark, custom_palette, None, cx);
             bind_keys(cx);
+            cx.set_app_identity("MarkReader.MarkReader", i18n::APP_NAME);
 
-            let bounds = Bounds::centered(None, size(px(1280.), px(820.)), cx);
+            // 恢复上次窗口几何（位置 / 尺寸 / 最大化），首次启动则用默认尺寸居中
+            let bounds = match config.window {
+                Some(geometry) if geometry.width > 0. && geometry.height > 0. => {
+                    let inner = Bounds::new(
+                        point(px(geometry.x), px(geometry.y)),
+                        size(px(geometry.width), px(geometry.height)),
+                    );
+                    if geometry.maximized {
+                        WindowBounds::Maximized(inner)
+                    } else {
+                        WindowBounds::Windowed(inner)
+                    }
+                }
+                _ => WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(820.)), cx)),
+            };
             let mut options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(bounds),
+                window_min_size: Some(size(px(720.), px(480.))),
                 ..Default::default()
             };
             markreader::platform::configure_window(&mut options, i18n::APP_NAME);
