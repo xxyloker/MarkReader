@@ -3,10 +3,7 @@
 use std::path::PathBuf;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, px,
-    size,
-};
+use gpui_kit::{App, Bounds, KeyBinding, WindowBounds, WindowOptions, px, size};
 
 use markreader::actions::*;
 use markreader::app::MarkReaderApp;
@@ -34,18 +31,11 @@ fn main() {
             bind_keys(cx);
 
             let bounds = Bounds::centered(None, size(px(1280.), px(820.)), cx);
-            let options = WindowOptions {
+            let mut options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_decorations: Some(WindowDecorations::Client),
-                app_id: Some("markreader".into()),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(i18n::APP_NAME.into()),
-                    appears_transparent: true,
-                    traffic_light_position: None,
-                }),
-                app_owns_titlebar_drag: true,
                 ..Default::default()
             };
+            markreader::platform::configure_window(&mut options, i18n::APP_NAME);
             let initial = initial.clone();
             gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| MarkReaderApp::new(window, cx, initial.clone()))

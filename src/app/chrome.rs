@@ -11,6 +11,7 @@ use gpui_kit::{
 
 use super::{MarkReaderApp, ViewMode};
 use crate::i18n;
+use crate::platform;
 use crate::theme::Palette;
 use crate::workspace::SidebarTab;
 
@@ -113,52 +114,6 @@ fn divider(pal: &Palette) -> AnyElement {
         .into_any_element()
 }
 
-/// 窗口控制按钮（最小化 / 最大化 / 关闭）。
-fn window_control(
-    pal: &Palette,
-    id: &'static str,
-    symbol: &'static str,
-    label: &'static str,
-    close: bool,
-    action: impl Fn(&mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let hover_bg = if close {
-        rgb(0xc0392b)
-    } else {
-        rgb(pal.topbar_hover)
-    };
-    let active_bg = if close {
-        rgb(0xa93226)
-    } else {
-        rgb(pal.selected)
-    };
-    let hover_fg = if close { rgb(0xffffff) } else { rgb(pal.fg) };
-    div()
-        .id(id)
-        .test_support()
-        .flex()
-        .items_center()
-        .justify_center()
-        .w(px(34.))
-        .h(px(28.))
-        .rounded_md()
-        .text_size(px(14.))
-        .text_color(rgb(pal.fg))
-        .aria_label(label)
-        .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
-        .active(move |style| style.bg(active_bg).text_color(hover_fg))
-        .on_mouse_down(MouseButton::Left, |_event, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-        })
-        .on_click(move |_event, window, cx| {
-            cx.stop_propagation();
-            action(window, cx);
-        })
-        .child(symbol.to_string())
-        .into_any_element()
-}
-
 impl MarkReaderApp {
     /// 顶部标题栏：品牌、文件操作、文档标题、视图切换、主题与窗口控制。
     pub(super) fn render_topbar(&self, maximized: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -226,6 +181,8 @@ impl MarkReaderApp {
         };
         let outline_active =
             self.sidebar_visible && self.workspace.sidebar_tab == SidebarTab::Outline;
+        let window_controls = platform::render_window_controls(&pal, maximized);
+        let has_window_controls = !window_controls.is_empty();
 
         div()
             .id("titlebar")
@@ -235,7 +192,8 @@ impl MarkReaderApp {
             .flex()
             .items_center()
             .gap_1()
-            .px_2()
+            .pl(px(8.0 + platform::titlebar_leading_inset()))
+            .pr_2()
             .bg(rgb(pal.bar_bg))
             .border_b_1()
             .border_color(rgb(pal.border))
@@ -246,7 +204,7 @@ impl MarkReaderApp {
             })
             .on_click(|event, window, _cx| {
                 if event.click_count() == 2 {
-                    window.zoom_window();
+                    platform::handle_titlebar_double_click(window);
                 }
             })
             // 品牌
@@ -384,30 +342,9 @@ impl MarkReaderApp {
                 cx.listener(|this, _event, _window, cx| this.toggle_settings(cx)),
             ))
             .child(divider(&pal))
-            .child(window_control(
-                &pal,
-                "win-min",
-                "—",
-                "最小化",
-                false,
-                |window, _cx| window.minimize_window(),
-            ))
-            .child(window_control(
-                &pal,
-                "win-max",
-                if maximized { "❐" } else { "□" },
-                "最大化",
-                false,
-                |window, _cx| window.zoom_window(),
-            ))
-            .child(window_control(
-                &pal,
-                "win-close",
-                "×",
-                "关闭",
-                true,
-                |window, _cx| window.remove_window(),
-            ))
+            .when(has_window_controls, |this| {
+                this.child(divider(&pal)).children(window_controls)
+            })
             .into_any_element()
     }
 

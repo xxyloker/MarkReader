@@ -2,6 +2,7 @@
 //!
 //! 分层（见 `doc/plan.md`）：
 //! - `app/`：根视图、布局、命令分发、快捷键与窗口状态
+//! - `platform/`：按平台（Windows / Linux / macOS）拆分的窗口外观与控件
 //! - `workspace/`：会话（文档集合）、文件树、最近文件
 //! - `document/`：文档模型（内容、脏标记、行索引、编码与换行）
 //! - `editor/`：gpui-kit `Editor` 封装
@@ -22,6 +23,7 @@ pub mod export;
 pub mod fs;
 pub mod i18n;
 pub mod parse;
+pub mod platform;
 pub mod preview;
 pub mod theme;
 pub mod workspace;
