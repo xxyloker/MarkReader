@@ -181,7 +181,11 @@ impl MarkReaderApp {
         };
         let outline_active =
             self.sidebar_visible && self.workspace.sidebar_tab == SidebarTab::Outline;
-        let window_controls = platform::render_window_controls(&pal, maximized);
+        let app = cx.entity().downgrade();
+        let on_close = move |window: &mut Window, cx: &mut App| {
+            let _ = app.update(cx, |app, cx| app.request_close(window, cx));
+        };
+        let window_controls = platform::render_window_controls(&pal, maximized, on_close);
         let has_window_controls = !window_controls.is_empty();
 
         div()
@@ -207,8 +211,8 @@ impl MarkReaderApp {
                     platform::handle_titlebar_double_click(window);
                 }
             })
-            // 品牌
-            .child(
+            // 品牌（同样可拖动窗口）
+            .child(platform::titlebar_drag_area(
                 div()
                     .flex()
                     .items_center()
@@ -226,7 +230,7 @@ impl MarkReaderApp {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(i18n::APP_NAME),
                     ),
-            )
+            ))
             .child(divider(&pal))
             // 文件操作
             .child(icon_button(
@@ -304,7 +308,7 @@ impl MarkReaderApp {
                 cx.listener(|this, _event, _window, cx| this.toggle_outline(cx)),
             ))
             // 文档标题（中间可拖动区）
-            .child(
+            .child(platform::titlebar_drag_area(
                 div()
                     .flex_1()
                     .min_w(px(0.))
@@ -312,7 +316,7 @@ impl MarkReaderApp {
                     .justify_center()
                     .px_2()
                     .child(title_block),
-            )
+            ))
             // 视图模式
             .child(
                 div()
@@ -342,9 +346,7 @@ impl MarkReaderApp {
                 cx.listener(|this, _event, _window, cx| this.toggle_settings(cx)),
             ))
             .child(divider(&pal))
-            .when(has_window_controls, |this| {
-                this.child(divider(&pal)).children(window_controls)
-            })
+            .when(has_window_controls, |this| this.children(window_controls))
             .into_any_element()
     }
 

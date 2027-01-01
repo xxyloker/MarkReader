@@ -152,6 +152,21 @@ pub struct Config {
     /// 最近打开的文件（最新在前）
     #[serde(default)]
     pub recent: Vec<PathBuf>,
+    /// 窗口几何（位置 / 尺寸 / 最大化），重启后恢复
+    #[serde(default)]
+    pub window: Option<WindowGeometry>,
+}
+
+/// 窗口几何（逻辑像素）。
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct WindowGeometry {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    /// 退出时是否处于最大化（还原尺寸仍保留在其余字段）
+    #[serde(default)]
+    pub maximized: bool,
 }
 
 impl Config {
@@ -231,15 +246,22 @@ pub fn default_dir(folder: Option<&Path>, file: Option<&Path>) -> PathBuf {
     if let Some(dir) = folder.filter(|dir| dir.is_dir()) {
         return dir.to_path_buf();
     }
-    if let Some(documents) =
-        std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Documents"))
+    if let Some(documents) = home_dir().map(|home| home.join("Documents"))
         && documents.is_dir()
     {
         return documents;
     }
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
+    home_dir().unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// 用户主目录：Windows 用 `%USERPROFILE%`，其余平台用 `HOME`。
+fn home_dir() -> Option<PathBuf> {
+    let key = if cfg!(target_os = "windows") {
+        "USERPROFILE"
+    } else {
+        "HOME"
+    };
+    std::env::var_os(key).map(PathBuf::from)
 }
 
 #[cfg(test)]

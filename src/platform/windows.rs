@@ -2,8 +2,8 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, MouseButton, TestSupportExt as _, TitlebarOptions, Window, WindowDecorations,
-    WindowOptions, div, px, rgb,
+    AnyElement, App, MouseButton, Role, TestSupportExt as _, TitlebarOptions, Window,
+    WindowControlArea, WindowDecorations, WindowOptions, div, px, rgb,
 };
 
 use crate::theme::Palette;
@@ -11,6 +11,14 @@ use crate::theme::Palette;
 /// 标题栏左侧留白：Windows 无系统流量灯。
 pub fn titlebar_leading_inset() -> f32 {
     0.0
+}
+
+/// 标记标题栏可拖动区域。
+///
+/// `Window::start_window_move` 在 Windows 平台是空实现，拖动必须交给系统：
+/// 命中测试返回 `HTCAPTION` 后，拖动、双击最大化、窗口贴靠与系统菜单都由 Windows 接管。
+pub fn titlebar_drag_area<E: InteractiveElement>(element: E) -> E {
+    element.window_control_area(WindowControlArea::Drag)
 }
 
 /// 配置 Windows 窗口：自绘标题栏 + 可拖拽标题栏区域。
@@ -25,28 +33,38 @@ pub fn configure_window(options: &mut WindowOptions, title: &str) {
     options.app_owns_titlebar_drag = true;
 }
 
-/// 标题栏双击：Windows 下最大化 / 还原。
-pub fn handle_titlebar_double_click(window: &mut Window) {
-    window.zoom_window();
-}
+/// 标题栏双击：Windows 下由系统在可拖动区处理（最大化 / 还原），
+/// GPUI 侧不再介入——`zoom_window()` 只能最大化，无法还原。
+pub fn handle_titlebar_double_click(_window: &mut Window) {}
 
 /// 渲染 Windows 窗口控制按钮（最小化 / 最大化 / 关闭）。
-pub fn render_window_controls(pal: &Palette, maximized: bool) -> Vec<AnyElement> {
+///
+/// 三个按钮交给系统处理：命中测试返回 `HTMINBUTTON` / `HTMAXBUTTON` / `HTCLOSE`，
+/// 点击由 Windows 接管（最大化 / 还原能正确切换）。`on_close` 在 Windows 不参与：
+/// 关闭经 `WM_CLOSE` 走应用注册的 `on_window_should_close`，同样不缺确认。
+pub fn render_window_controls(
+    pal: &Palette,
+    maximized: bool,
+    _on_close: impl Fn(&mut Window, &mut App) + 'static,
+) -> Vec<AnyElement> {
     vec![
-        window_control(pal, "win-min", "—", "最小化", false, |window, _cx| {
-            window.minimize_window()
-        }),
+        window_control(pal, "win-min", "—", "最小化", false, WindowControlArea::Min),
         window_control(
             pal,
             "win-max",
             if maximized { "❐" } else { "□" },
-            "最大化",
+            if maximized { "还原" } else { "最大化" },
             false,
-            |window, _cx| window.zoom_window(),
+            WindowControlArea::Max,
         ),
-        window_control(pal, "win-close", "×", "关闭", true, |window, _cx| {
-            window.remove_window()
-        }),
+        window_control(
+            pal,
+            "win-close",
+            "×",
+            "关闭",
+            true,
+            WindowControlArea::Close,
+        ),
     ]
 }
 
@@ -57,7 +75,7 @@ fn window_control(
     symbol: &'static str,
     label: &'static str,
     close: bool,
-    action: impl Fn(&mut Window, &mut App) + 'static,
+    area: WindowControlArea,
 ) -> AnyElement {
     let hover_bg = if close {
         rgb(0xe81123)
@@ -73,6 +91,8 @@ fn window_control(
     div()
         .id(id)
         .test_support()
+        .role(Role::Button)
+        .window_control_area(area)
         .flex()
         .items_center()
         .justify_center()
@@ -83,13 +103,10 @@ fn window_control(
         .aria_label(label)
         .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
         .active(move |style| style.bg(active_bg).text_color(hover_fg))
-        .on_mouse_down(MouseButton::Left, |_event, window, cx| {
+        // 只阻止默认行为，不 `stop_propagation`：事件必须冒泡到平台，
+        // 平台才会按 `HTMINBUTTON` / `HTMAXBUTTON` / `HTCLOSE` 处理点击。
+        .on_mouse_down(MouseButton::Left, |_event, window, _cx| {
             window.prevent_default();
-            cx.stop_propagation();
-        })
-        .on_click(move |_event, window, cx| {
-            cx.stop_propagation();
-            action(window, cx);
         })
         .child(symbol.to_string())
         .into_any_element()

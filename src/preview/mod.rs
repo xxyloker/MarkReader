@@ -95,10 +95,23 @@ fn resolve_image(uri: &SharedUri, base_dir: Option<&Path>) -> ImageSource {
     {
         return ImageSource::from(uri.clone());
     }
-    let path = raw
-        .strip_prefix("file://")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(&raw));
+    let path = match raw.strip_prefix("file://") {
+        Some(rest) => {
+            let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+            // Windows 的 `file:///C:/a.png` 去掉盘符前的斜杠，否则 `is_absolute()` 为假
+            let rest = if cfg!(windows)
+                && rest.len() >= 3
+                && rest.as_bytes()[0] == b'/'
+                && rest.as_bytes()[2] == b':'
+            {
+                &rest[1..]
+            } else {
+                rest
+            };
+            PathBuf::from(rest)
+        }
+        None => PathBuf::from(&raw),
+    };
     let absolute = if path.is_absolute() {
         path
     } else if let Some(base) = base_dir {
