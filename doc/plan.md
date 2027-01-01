@@ -97,6 +97,7 @@
 5. **不做 WYSIWYG**：纯原生实现富文本光标与块级布局成本过高（约为源码编辑的 3~5 倍），且 IME 难调。
 6. **平台顺序**：Windows 优先，重点验证中文输入法（微软拼音）、DirectWrite 字体、文件对话框；Linux 次之（wayland/x11），macOS 最后。
 7. **配置**：`config.json`，字段向后兼容（`serde(default)`）。
+8. **平台 UI 分层**：`src/platform/` 按 `cfg(target_os)` 分文件，各自实现窗口装饰（Linux/Windows 自绘标题栏与窗口按钮，macOS 用系统红绿灯）、标题栏左侧避让、双击行为；`chrome.rs` 等公共 UI 只调用统一接口，不写平台分支。
 
 ## 7. 里程碑与验收
 

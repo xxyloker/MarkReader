@@ -154,10 +154,15 @@ MarkReader/
 │   ├── actions.rs              # 应用级 Action（keymap 分发）
 │   ├── app/                    # 根视图、布局、命令分发、窗口状态
 │   │   ├── mod.rs              # MarkReaderApp：会话恢复、打开/保存/自动保存/导出、关闭确认
-│   │   ├── chrome.rs           # 顶栏、状态栏、欢迎页、窗口控制
+│   │   ├── chrome.rs           # 顶栏、状态栏、欢迎页、窗口控制占位
 │   │   ├── settings.rs         # 设置面板（主题/字号/行为/自定义主题/快捷键/扩展）
 │   │   ├── sidebar.rs          # 文件树、大纲、最近文件
 │   │   └── pane.rs             # 标签栏、编辑器 / 预览分栏
+│   ├── platform/               # 按平台拆分的窗口外观与控件
+│   │   ├── mod.rs              # 平台选择与统一接口
+│   │   ├── windows.rs          # Windows 自绘标题栏与窗口按钮
+│   │   ├── linux.rs            # Linux 客户端装饰与窗口按钮
+│   │   └── macos.rs            # macOS 原生红绿灯与标题栏配置
 │   ├── workspace/              # 会话：文档集合、文件树、最近文件
 │   │   ├── mod.rs
 │   │   └── tree.rs
