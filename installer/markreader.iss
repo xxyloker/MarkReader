@@ -3,13 +3,13 @@
 ; 构建（自动从 Cargo.toml 读取版本）：
 ;   powershell -ExecutionPolicy Bypass -File installer\build.ps1
 ; 或手动指定版本：
-;   ISCC.exe /DMyAppVersion=0.1.0 installer\markreader.iss
+;   ISCC.exe /DMyAppVersion=0.2.0 installer\markreader.iss
 ; 输出：target\installer\MarkReader-Setup-<版本>.exe
 ;
 ; 注意：本文件需保存为 UTF-8 带 BOM（Inno Setup 才能正确解析中文文案）。
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.0"
+  #define MyAppVersion "0.2.0"
 #endif
 
 #define MyAppName "MarkReader"

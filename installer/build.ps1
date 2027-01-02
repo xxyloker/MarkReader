@@ -2,7 +2,7 @@
 #
 # 用法（仓库根目录）：
 #   powershell -ExecutionPolicy Bypass -File installer\build.ps1
-#   powershell -ExecutionPolicy Bypass -File installer\build.ps1 -Version 0.1.0
+#   powershell -ExecutionPolicy Bypass -File installer\build.ps1 -Version 0.2.0
 #
 # 版本号默认取 Cargo.toml 的 version；输出 target\installer\MarkReader-Setup-<版本>.exe。
 # 需要先 cargo build --release，并安装 Inno Setup 6（winget install JRSoftware.InnoSetup）。
