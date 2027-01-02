@@ -16,7 +16,7 @@
 - 源码编辑器：gpui-kit `Editor` + tree-sitter Markdown 语法高亮、软换行、无行号（贴近 Typora 观感）
 - 实时预览：gpui-kit `TextView` 渲染 GFM（标题、段落、列表、任务列表、引用、表格、代码块高亮、链接、图片、删除线、脚注），输入防抖 120ms
 - 视图切换：**编辑 / 分屏 / 预览**（顶栏分段按钮或快捷键）
-- 浅色 / 深色主题（Typora 风格配色，同步注入 gpui-kit 全局 `Theme`）
+- 6 套预置主题：GitHub Light（默认浅色）、古籍、Ayu Dark（默认深色，取自 Zed）、One Dark、Nord、Dracula；顶栏主题按钮显示当前主题名并可下拉选择，配色同步注入 gpui-kit 全局 `Theme`
 - 字号缩放（Ctrl+= / Ctrl-- / Ctrl+0，编辑器与预览同步）
 - 导出 HTML（独立完整文档，内嵌当前主题 CSS）
 
@@ -34,7 +34,13 @@
 **M3 渲染扩展与性能（已完成）**
 
 - 数学公式：`$...$` 行内与 `$$...$$` 块级公式，原生 TeX → Unicode 轻量渲染（希腊字母、分数、根号、上下标、常见运算符，不依赖外部排版引擎）
-- Mermaid：` ```mermaid ` 代码块原生绘制 `flowchart` / `graph`（方向 TD/TB/LR/RL/BT、节点、链式连线、连线标签、虚线）；其他图类型降级为带标记的源码展示
+- Mermaid：` ```mermaid ` 代码块原生绘制全部 23 种图类型（按首行关键字识别），不跳转浏览器：
+  - 图结构类：`flowchart` / `graph`（方向、节点、链式连线、标签、虚线）、`classDiagram`、`stateDiagram-v2`、`erDiagram`、`requirementDiagram`、`C4Context` 系列、`architecture-beta`、`mindmap`
+  - 时序类：`sequenceDiagram`、`zenuml`（参与者、生命线、消息箭头、虚线响应、Note、自调用）
+  - 规划类：`gantt`、`journey`、`timeline`、`gitGraph`、`kanban`、`packet-beta`、`block-beta`
+  - 数据类：`pie`、`quadrantChart`、`xychart-beta`、`sankey-beta`、`radar-beta`、`treemap-beta`
+  - 配色采用 Mermaid 官方 v11 `default` / `dark` 主题（淡紫节点 `#ECECFF` + 紫边框 `#9370DB`、淡黄注释 `#FFF5AD`、灰色连线标签，以及官方 cScale / pie / journey / git / xy 色板），随应用浅色 / 深色主题自动切换
+  - 无法识别的图类型或解析不出内容时降级为带标记的源码块
 - YAML Front Matter：预览渲染为键值列表；GFM 脚注原生支持
 - 目录：单独一行的 `[TOC]` 渲染为可点击目录，点击跳转编辑区对应行
 - 任务列表交互：在预览中点击复选框直接改写源码的 `[ ]` / `[x]`
@@ -44,10 +50,11 @@
 **M4 导出与可配置（已完成）**
 
 - **PDF 导出**：纯 Rust 排版与生成（`printpdf` 0.7 + `ttf-parser`），A4 自动分页；支持标题、段落、列表、引用、表格、代码块、脚注、Front Matter、`[TOC]` 展开、公式（美化文本）与 Mermaid flowchart（文字关系）；自动选择系统中文字体并做字体子集化（可用环境变量 `MARKREADER_PDF_FONT` 指定字体）
-- **设置面板**：顶栏齿轮按钮或 `Ctrl+,` 打开；主题、字号、自动保存、同步滚动、自定义主题开关、快捷键与预览扩展列表；修改立即生效并写入 `config.json`
-- **自定义主题**：`config.json` 的 `custom_theme` 字段（十六进制颜色）；设置面板一键生成当前配色的模板，修改颜色后重启生效
+- **设置面板**：顶栏齿轮按钮或 `Ctrl+,` 打开；预置主题、字号、自动保存、同步滚动、自定义主题开关、快捷键与预览扩展列表；修改立即生效并写入 `config.json`
+- **自定义主题**：`config.json` 的 `custom_theme` 字段（十六进制颜色）；设置面板一键以当前预置主题配色生成模板，修改颜色后重启生效
 - **自定义快捷键**：`config.json` 的 `keybindings`（动作名 → 按键串），重启生效
 - **预览插件注册 API**：`preview::register_preview_plugin(name, |extensions| ...)` 可追加自定义 Markdown 插件；`registered_preview_plugins()` 查看已注册的外部插件
+- **应用图标**：Zed 风格炭黑底色（逐像素对照 Zed 官方图标标定：中性灰垂直多段渐变 + 右上柔和高光 + 中央微提亮 + 轻微暗角 + 亮度自适应细颗粒噪点，顶部约 `#2c2c2c` → 底部约 `#080808`）+ 白色「`][` 括号 + 上下双 V」（上 V 纯白、下 V 实心灰，形成阶梯渐变感）（参考 MobX / simple-icons 的扁平商标风格），源文件在 `assets/`（`icon.svg` 矢量源、`icon.png` 1024px、`icon.ico` 多尺寸、`icon.icns`、`icon.rc`、`markreader.desktop`）；顶栏品牌区与欢迎页已使用该图标，X11 窗口图标由 `WindowOptions.icon` 设置，Windows 由 `build.rs` 把 `.ico` 嵌入 exe，macOS 通过 `Cargo.toml` 的 `[package.metadata.bundle]`（cargo-bundle）使用 `.icns`
 - ⏳ 可选未做：Git 集成、工作区全文搜索
 
 | 浅色 · 分屏 | 深色 · 分屏 |
@@ -86,7 +93,7 @@ M4 可配置与导出（设置面板 / 自定义主题 / PDF）：
 | `Ctrl+Shift+B` | 显示 / 隐藏侧栏 |
 | `Ctrl+Shift+L` | 大纲（显示侧栏并切到「大纲」页 / 收起） |
 | `Ctrl+Shift+V` | 切换视图模式（编辑 → 分屏 → 预览） |
-| `Ctrl+Shift+T` | 浅色 / 深色主题 |
+| `Ctrl+Shift+T` | 切换默认浅色 / 深色主题（GitHub Light ↔ Ayu Dark） |
 | `Ctrl+Shift+E` | 导出 HTML |
 | `Ctrl+Shift+P` | 导出 PDF |
 | `Ctrl+,` | 打开 / 关闭设置面板 |
@@ -129,21 +136,36 @@ cargo build --release          # 发布构建
 
 在装有常规开发包（`libxkbcommon-dev`、`libwayland-dev`、`fontconfig` 等）的机器上无需上述配置，删除 `.cargo/config.toml` 即可。
 
+### 修改应用图标
+
+图标源与生成脚本都在 `assets/`；改图标时按下面顺序一次性更新所有产物：
+
+1. 修改 `assets/gen_icon.py` 并生成资产：
+   `python3 assets/gen_icon.py` → 重新生成 `icon.png` / `icon.ico` / `icon.icns` / `icon.svg`
+2. 安装 Linux 桌面图标（hicolor 各尺寸 + `markreader.desktop` + 刷新缓存）：
+   `assets/install-linux-icon.sh [可执行文件路径]`（默认 `target/release/markreader`）
+3. 重新编译全部产物（图标会内嵌到界面品牌区、X11 窗口、exe 与 macOS bundle）：
+   `cargo build --release`、`cargo build --features driver`、
+   `cargo zigbuild --release --target x86_64-pc-windows-gnu`、
+   `cargo zigbuild --target aarch64-apple-darwin`
+
 ### 调试 / 自动化验证（gpui-kit driver）
 
 ```bash
 cargo build --features driver
-printf 'windows\nwait 500\nfind id:btn-theme\nclick id:btn-theme\nquit\n' \
+printf 'windows\nwait 500\nclick id:btn-theme\nwait 300\nclick id:theme-option-dracula\nquit\n' \
   | GPUI_KIT_DRIVER=stdin ./target/debug/markreader path/to/note.md
 ```
 
-driver 模式可模拟点击、按键、输入、滚动并做元素查询；界面主要元素都带有 `id`（如 `mode-split`、`btn-theme`、`tree:<path>`、`tab-close:<id>`）与无障碍标签，便于自动化测试。
+driver 模式可模拟点击、按键、输入、滚动并做元素查询；界面主要元素都带有 `id`（如 `mode-split`、`btn-theme`、`theme-option-<主题 id>`、`tree:<path>`、`tab-close:<id>`）与无障碍标签，便于自动化测试。
 
 ## 项目结构
 
 ```
 MarkReader/
 ├── Cargo.toml                  # gpui-kit 1.2 + tree-sitter 语言特性 + pulldown-cmark …
+├── build.rs                    # 仅 Windows：用 embed-resource 把 assets/icon.ico 嵌入 exe
+├── assets/                     # 应用图标与脚本：gen_icon.py / install-linux-icon.sh / icon.svg / icon.png / icon.ico / icon.icns / icon.rc / markreader.desktop
 ├── .cargo/                     # 本机 Linux 构建环境配置（fontconfig dlopen + 库符号链接）
 ├── doc/
 │   ├── plan.md                 # 方案与里程碑
@@ -173,12 +195,20 @@ MarkReader/
 │   │   ├── mod.rs
 │   │   ├── extensions.rs       # 预览扩展装配与回调钩子
 │   │   ├── math.rs             # LaTeX → Unicode 公式插件
-│   │   ├── mermaid.rs          # flowchart 解析 / 布局 / 原生绘制
+│   │   ├── mermaid/            # Mermaid 原生渲染（按图类型分文件）
+│   │   │   ├── mod.rs         # 插件入口、图类型分发、PDF 文字导出
+│   │   │   ├── kit.rs         # 主题色、文本度量、通用控件
+│   │   │   ├── graph.rs       # 通用分层图 + flowchart
+│   │   │   ├── sequence.rs    # sequenceDiagram / zenuml
+│   │   │   ├── structure.rs   # class / state / er / requirement
+│   │   │   ├── system.rs      # C4 / architecture / mindmap
+│   │   │   ├── schedule.rs    # gantt / journey / timeline / gitGraph / packet / kanban / block
+│   │   │   └── charts.rs      # pie / quadrant / xychart / sankey / radar / treemap
 │   │   └── toc.rs              # [TOC] 目录插件
 │   ├── export/                 # 导出：HTML（pulldown-cmark + 主题 CSS）与 PDF（pdf.rs）
 │   ├── fs/                     # 文件读写（原子写入）、监听、图片资源（images.rs）
 │   ├── config/                 # config.json 读写、最近文件
-│   ├── theme/                  # 浅色 / 深色配色，同步 gpui-kit 全局 Theme
+│   ├── theme/                  # 预置主题（GitHub Light / Ayu Dark / 古籍等 6 套）与配色，同步 gpui-kit 全局 Theme
 │   └── i18n/                   # 界面文案
 ```
 
@@ -191,16 +221,17 @@ MarkReader/
 - **编码 / 换行**：读入时剥离 UTF-8 BOM、统一 LF 处理，写回时恢复原始 BOM 与 CRLF / LF。
 - **配置向后兼容**：`config.json` 所有字段均为 `Option` 并带 `serde(default)`，旧配置可直接读取。
 - **导出**：HTML 与 PDF 都使用独立的 `pulldown-cmark` 管线；PDF 不依赖外部排版工具，自行排版并嵌入字体子集。
-- **可配置**：主题、字号、自动保存、同步滚动即时生效；自定义主题颜色与快捷键通过 `config.json` 配置并在重启后生效。
+- **可配置**：6 套预置主题、字号、自动保存、同步滚动即时生效；自定义主题颜色与快捷键通过 `config.json` 配置并在重启后生效。
 
 ## 已知限制
 
 - 仅在 Linux（X11 / Wayland）上实际运行验证；Windows 原生对话框、DirectWrite 字体与微软拼音输入法按计划属于 Windows 侧验证项，尚未实测。
 - 未做 WYSIWYG（按计划决定）。
 - 同步滚动基于块级行范围锚点（源码行 ↔ 预览块），复杂排版下为近似对齐而非像素级对齐；预览 → 编辑区同步通过 40ms 轮询实现。
-- 数学公式为轻量 TeX → Unicode 美化渲染（不做专业数学排版）；Mermaid 仅支持 `flowchart` / `graph` 的基础语法，其他图类型显示源码。
+- 数学公式为轻量 TeX → Unicode 美化渲染（不做专业数学排版）；Mermaid 支持 23 种图类型的常用语法子集，不支持图形渲染引擎级的细节（如流程图 `subgraph` 分组框、`style` 颜色、节点形状差异、`&` 多节点、时序图 `alt`/`loop` 框等会被忽略或简化），未知图类型仍显示源码。
 - 文档超过 1MB 后预览降级为仅编辑（不再实时渲染）。
 - 文件对话框在 Linux 依赖 xdg-desktop-portal：若系统缺少 portal，会在状态栏提示错误。
+- 应用图标：顶栏品牌区与欢迎页已使用内嵌图标；X11 窗口图标已内嵌（128px）；Windows 图标已嵌入 exe 资源（尚未在 Windows 实机核验）；Linux 原生 Wayland 下任务栏图标由桌面环境按 `app_id`（`markreader`）匹配 `.desktop` 文件，可安装 `assets/markreader.desktop` 与 `assets/icon.png` 到 `~/.local/share/applications/` 与 `~/.local/share/icons/hicolor/256x256/apps/markreader.png`。
 - 公式、Mermaid、图片粘贴尚未同步到 HTML 导出（导出仍为纯 GFM 管道）。
 - PDF 导出采用内置排版（非浏览器级 CSS 排版）：复杂表格列宽不自动对齐，Mermaid 以节点关系文字表示；需要系统中文字体，找不到时可通过 `MARKREADER_PDF_FONT` 指定 TTF/TTC 字体文件。
 - 自定义主题颜色（`custom_theme`）与快捷键（`keybindings`）修改后需重启生效；Git 集成、工作区全文搜索属于 M4 可选项，尚未实现。

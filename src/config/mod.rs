@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::theme::Palette;
+use crate::theme::{self, Palette, ThemePreset};
 
 /// 最多保留的最近文件数量。
 pub const MAX_RECENT: usize = 12;
@@ -15,7 +15,7 @@ pub const MAX_RECENT: usize = 12;
 /// 颜色为十六进制字符串（`#rrggbb` 或 `#rgb`），未填写的项使用内置主题颜色。
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CustomThemeConfig {
-    /// 使用深色（true）或浅色（false）作为基础模板；不填则跟随 `theme`。
+    /// 主题无法识别时作为基础模板的明暗；开启自定义主题时写入当前主题明暗。
     #[serde(default)]
     pub dark: Option<bool>,
     #[serde(default)]
@@ -113,7 +113,7 @@ pub fn parse_hex_color(value: &str) -> Option<u32> {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Config {
-    /// 主题："light" | "dark"
+    /// 主题：预置主题 id，如 "light" | "dark" | "one-dark"（见 `theme::PRESETS`）
     #[serde(default)]
     pub theme: Option<String>,
     /// 上次打开的文件夹（工作区）
@@ -170,16 +170,23 @@ pub struct WindowGeometry {
 }
 
 impl Config {
-    pub fn theme_is_dark(&self) -> bool {
-        self.theme.as_deref() == Some("dark")
-    }
-
-    /// 生效的深色 / 浅色模式：自定义主题的 `dark` 优先。
-    pub fn effective_dark(&self) -> bool {
-        self.custom_theme
+    /// 当前生效的预置主题；`theme` 缺失或未知时按自定义主题的明暗回退。
+    pub fn theme_preset(&self) -> &'static ThemePreset {
+        let fallback_dark = self
+            .custom_theme
             .as_ref()
             .and_then(|theme| theme.dark)
-            .unwrap_or_else(|| self.theme_is_dark())
+            .unwrap_or(false);
+        theme::resolve(self.theme.as_deref(), fallback_dark)
+    }
+
+    pub fn theme_is_dark(&self) -> bool {
+        self.theme_preset().dark
+    }
+
+    /// 生效的深色 / 浅色模式（与 [`Self::theme_is_dark`] 一致）。
+    pub fn effective_dark(&self) -> bool {
+        self.theme_is_dark()
     }
 }
 
@@ -313,6 +320,40 @@ mod tests {
         let roundtrip = CustomThemeConfig::from_palette(&Palette::DARK, true);
         assert_eq!(roundtrip.resolve(Palette::LIGHT).bg, Palette::DARK.bg);
         assert_eq!(roundtrip.dark, Some(true));
+    }
+
+    #[test]
+    fn theme_presets_resolve_and_fall_back() {
+        let one_dark = Config {
+            theme: Some("one-dark".into()),
+            ..Default::default()
+        };
+        assert!(one_dark.theme_is_dark());
+        assert_eq!(one_dark.theme_preset().id, "one-dark");
+
+        let ancient = Config {
+            theme: Some("ancient".into()),
+            ..Default::default()
+        };
+        assert!(!ancient.theme_is_dark());
+        assert_eq!(ancient.theme_preset().id, "ancient");
+
+        let unknown = Config {
+            theme: Some("no-such-theme".into()),
+            ..Default::default()
+        };
+        assert_eq!(unknown.theme_preset().id, "light");
+
+        let unknown_with_custom = Config {
+            theme: Some("no-such-theme".into()),
+            custom_theme: Some(CustomThemeConfig {
+                dark: Some(true),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(unknown_with_custom.theme_preset().id, "dark");
+        assert!(unknown_with_custom.theme_is_dark());
     }
 
     #[test]

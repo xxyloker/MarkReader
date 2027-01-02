@@ -5,6 +5,7 @@
 //! - `titlebar_leading_inset`：标题栏左侧留给系统控件（macOS 红绿灯）的宽度
 //! - `titlebar_drag_area`：标记标题栏可拖动区域（Windows 交给系统命中测试）
 //! - `handle_titlebar_double_click`：标题栏双击行为（macOS 遵循系统设置）
+//! - `apply_initial_window_state`：创建窗口后应用配置中的最大化（Linux 需主动切换）
 
 #[cfg(target_os = "macos")]
 mod macos;

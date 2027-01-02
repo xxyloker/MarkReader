@@ -35,6 +35,14 @@ pub fn handle_titlebar_double_click(window: &mut Window) {
     window.zoom_window();
 }
 
+/// gpui 的 X11 / Wayland 后端创建窗口时不应用 `WindowBounds::Maximized`，
+/// 上次退出时最大化的话需要主动切换一次。
+pub fn apply_initial_window_state(window: &mut Window, maximized: bool) {
+    if maximized {
+        window.zoom_window();
+    }
+}
+
 /// 渲染 Linux 窗口控制按钮（最小化 / 最大化 / 关闭）。
 ///
 /// `on_close` 由应用提供，先过脏文档确认再关窗（直接 `remove_window` 会跳过确认）。

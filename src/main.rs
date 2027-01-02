@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, KeyBinding, WindowBounds, WindowOptions, point, px, size};
@@ -22,12 +23,13 @@ fn main() {
         .run(move |cx| {
             gpui_kit::init(cx);
             let config = markreader::config::load();
-            let dark = config.effective_dark();
-            let custom_palette = config
+            let preset = config.theme_preset();
+            let palette = config
                 .custom_theme
                 .as_ref()
-                .map(|theme| theme.resolve(theme_palette(dark)));
-            theme::apply_theme_with_palette(dark, custom_palette, None, cx);
+                .map(|theme| theme.resolve(preset.palette))
+                .unwrap_or(preset.palette);
+            theme::apply_theme_with_palette(preset.dark, Some(palette), None, cx);
             bind_keys(cx);
             cx.set_app_identity("MarkReader.MarkReader", i18n::APP_NAME);
 
@@ -49,6 +51,7 @@ fn main() {
             let mut options = WindowOptions {
                 window_bounds: Some(bounds),
                 window_min_size: Some(size(px(720.), px(480.))),
+                icon: window_icon(),
                 ..Default::default()
             };
             markreader::platform::configure_window(&mut options, i18n::APP_NAME);
@@ -61,9 +64,18 @@ fn main() {
         });
 }
 
-/// 根据深色模式选择基础内置调色板。
-fn theme_palette(dark: bool) -> markreader::theme::Palette {
-    markreader::theme::Palette::for_dark(dark)
+/// 应用窗口图标：把内嵌 PNG 缩到 128×128，供 X11 设置窗口图标（过大会超出 X11 属性请求上限）
+/// （Wayland 通过 app_id 读取桌面图标，Windows 用 exe 内嵌的 `.ico`，macOS 用 `.app` 的 `.icns`）。
+fn window_icon() -> Option<Arc<image::RgbaImage>> {
+    let image = image::load_from_memory(include_bytes!("../assets/icon.png"))
+        .ok()?
+        .to_rgba8();
+    Some(Arc::new(image::imageops::resize(
+        &image,
+        128,
+        128,
+        image::imageops::FilterType::Lanczos3,
+    )))
 }
 
 /// 应用级快捷键（全局生效，编辑区内的 Ctrl+F / Ctrl+H 查找替换由 Editor 自带）。

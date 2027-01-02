@@ -2,17 +2,18 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::component::popover::Popover;
+use gpui_kit::component::{Icon, Selectable, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, FontWeight, IntoElement, MouseButton,
-    TestSupportExt as _, Window, div, px, rgb,
+    Anchor, AnyElement, App, ClickEvent, Context, FontWeight, Image, ImageFormat, IntoElement,
+    MouseButton, SharedString, TestSupportExt as _, Window, div, img, px, rgb,
 };
 
 use super::{MarkReaderApp, ViewMode};
 use crate::i18n;
 use crate::platform;
-use crate::theme::Palette;
+use crate::theme::{self, Palette};
 use crate::workspace::SidebarTab;
 
 /// 顶栏 / 侧栏通用的小图标按钮。
@@ -114,7 +115,116 @@ fn divider(pal: &Palette) -> AnyElement {
         .into_any_element()
 }
 
+/// 应用图标（内嵌 `assets/icon.png`）：顶栏品牌区与欢迎页使用。
+fn app_icon(size: f32) -> AnyElement {
+    img(std::sync::Arc::new(Image::from_bytes(
+        ImageFormat::Png,
+        include_bytes!("../../assets/icon.png").to_vec(),
+    )))
+    .size(px(size))
+    .flex_shrink_0()
+    .into_any_element()
+}
+
+/// 让自定义顶栏按钮作为 `Popover` 触发器（`Popover::trigger` 要求 `Selectable`）。
+struct ThemeTrigger(AnyElement, bool);
+
+impl Selectable for ThemeTrigger {
+    fn selected(mut self, selected: bool) -> Self {
+        self.1 = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.1
+    }
+}
+
+impl IntoElement for ThemeTrigger {
+    type Element = AnyElement;
+
+    fn into_element(self) -> Self::Element {
+        self.0
+    }
+}
+
 impl MarkReaderApp {
+    /// 顶栏主题选择按钮：展示当前主题名称，点击展开预置主题菜单。
+    fn theme_selector(&self, pal: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let pal = *pal;
+        let current = theme::resolve(Some(self.theme_id), self.dark);
+        let trigger_hover = rgb(pal.topbar_hover);
+        let trigger = ThemeTrigger(
+            div()
+                .id("btn-theme")
+                .test_support()
+                .flex()
+                .items_center()
+                .gap_1()
+                .h(px(28.))
+                .px_2()
+                .rounded_md()
+                .cursor_pointer()
+                .text_xs()
+                .text_color(rgb(pal.muted))
+                .aria_label(i18n::TOOLTIP_THEME)
+                .hover(move |style| style.bg(trigger_hover).text_color(rgb(pal.fg)))
+                .child(Icon::new(IconName::Palette).small())
+                .child(current.name)
+                .child(Icon::new(IconName::ChevronDown).xsmall())
+                .into_any_element(),
+            false,
+        );
+
+        let app = cx.entity().downgrade();
+        Popover::new("theme-picker")
+            .anchor(Anchor::TopRight)
+            .trigger(trigger)
+            .p_1()
+            .content(move |_state, _window, cx| {
+                let app = app.clone();
+                let popover = cx.entity().downgrade();
+                div()
+                    .id("theme-options")
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .min_w(px(168.))
+                    .children(theme::PRESETS.iter().map(move |preset| {
+                        let active = preset.id == current.id;
+                        let app = app.clone();
+                        let popover = popover.clone();
+                        let item_hover = rgb(pal.topbar_hover);
+                        div()
+                            .id(SharedString::from(format!("theme-option-{}", preset.id)))
+                            .test_support()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(if active { rgb(pal.accent) } else { rgb(pal.fg) })
+                            .when(active, |this| this.bg(rgb(pal.selected)))
+                            .hover(move |style| style.bg(item_hover))
+                            .on_click(move |_event, window, cx| {
+                                let _ = app.update(cx, |this, cx| {
+                                    this.set_theme(preset.id, window, cx);
+                                });
+                                let _ = popover.update(cx, |state, cx| state.dismiss(window, cx));
+                            })
+                            .child(preset.name)
+                            .when(active, |this| {
+                                this.child(Icon::new(IconName::Check).xsmall())
+                            })
+                    }))
+            })
+            .into_any_element()
+    }
+
     /// 顶部标题栏：品牌、文件操作、文档标题、视图切换、主题与窗口控制。
     pub(super) fn render_topbar(&self, maximized: bool, cx: &mut Context<Self>) -> AnyElement {
         let pal = self.palette();
@@ -174,11 +284,6 @@ impl MarkReaderApp {
         })
         .collect::<Vec<_>>();
 
-        let theme_icon = if self.dark {
-            IconName::Sun
-        } else {
-            IconName::Moon
-        };
         let outline_active =
             self.sidebar_visible && self.workspace.sidebar_tab == SidebarTab::Outline;
         let app = cx.entity().downgrade();
@@ -219,11 +324,7 @@ impl MarkReaderApp {
                     .gap_1()
                     .pl_1()
                     .pr_1()
-                    .child(
-                        Icon::new(IconName::BookOpen)
-                            .small()
-                            .text_color(rgb(pal.accent)),
-                    )
+                    .child(app_icon(20.))
                     .child(
                         div()
                             .text_sm()
@@ -329,14 +430,7 @@ impl MarkReaderApp {
                     .children(mode_buttons),
             )
             .child(divider(&pal))
-            .child(icon_button(
-                &pal,
-                "btn-theme",
-                theme_icon,
-                i18n::TOOLTIP_THEME,
-                false,
-                cx.listener(|this, _event, window, cx| this.toggle_theme(window, cx)),
-            ))
+            .child(self.theme_selector(&pal, cx))
             .child(icon_button(
                 &pal,
                 "btn-settings",
@@ -559,11 +653,7 @@ impl MarkReaderApp {
                     .flex_col()
                     .items_center()
                     .gap_2()
-                    .child(
-                        Icon::new(IconName::BookOpen)
-                            .large()
-                            .text_color(rgb(pal.accent)),
-                    )
+                    .child(app_icon(64.))
                     .child(
                         div()
                             .text_xl()

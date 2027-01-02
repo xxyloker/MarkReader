@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" role="img" aria-label="MarkReader">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="24" gradientUnits="userSpaceOnUse">
+      <stop offset="0.0" stop-color="#2f2f2f"/>
+      <stop offset="0.18" stop-color="#272727"/>
+      <stop offset="0.3" stop-color="#212121"/>
+      <stop offset="0.5" stop-color="#161616"/>
+      <stop offset="0.7" stop-color="#0e0e0e"/>
+      <stop offset="0.85" stop-color="#0c0c0c"/>
+      <stop offset="1.0" stop-color="#080808"/>
+    </linearGradient>
+    <radialGradient id="hl" cx="18.72" cy="5.28" r="12.48" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.052"/>
+      <stop offset="0.6" stop-color="#ffffff" stop-opacity="0.016"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lift" cx="12" cy="10.56" r="12" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.008"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="vig" cx="12" cy="12" r="18.72" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="0.449" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.16"/>
+    </radialGradient>
+    <clipPath id="clip"><rect width="24" height="24" rx="4.4"/></clipPath>
+  </defs>
+  <g clip-path="url(#clip)">
+    <rect width="24" height="24" fill="url(#bg)"/>
+    <rect width="24" height="24" fill="url(#hl)"/>
+    <rect width="24" height="24" fill="url(#lift)"/>
+    <rect width="24" height="24" fill="url(#vig)"/>
+  </g>
+  <path fill="#ffffff" d="M4.284 5.465h3.038v13.068H4.284v-.986h1.863V6.45H4.284zm12.394 0h3.038v.985h-1.863v11.098h1.863v.986h-3.038z"/>
+  <path fill="#ffffff" d="M8.650 8.550 L12.000 12.200 L15.350 8.550 L14.130 8.550 L12.000 10.544 L9.870 8.550Z"/>
+  <path fill="#909090" d="M8.650 12.750 L12.000 16.400 L15.350 12.750 L14.130 12.750 L12.000 14.744 L9.870 12.750Z"/>
+</svg>

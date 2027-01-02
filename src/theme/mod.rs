@@ -1,5 +1,9 @@
-//! 主题：浅色 / 深色两套 Typora 风格配色，并同步到 gpui-kit 的全局 `Theme`，
+//! 主题：默认浅色 / 深色与多套预置配色，并同步到 gpui-kit 的全局 `Theme`，
 //! 让 Editor、TextView、Button 等内置控件跟随应用配色。
+
+mod presets;
+
+pub use presets::{PRESETS, ThemePreset, default_preset, preset, resolve};
 
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Rgba, Window, rgb};
@@ -137,5 +141,8 @@ pub fn apply_theme_with_palette(
         theme.danger = rgb(pal.danger).into();
         theme.success = rgb(pal.success).into();
         theme.scrollbar_thumb = rgb(pal.muted).into();
+        theme.table_head = rgb(pal.hover).into();
+        theme.table_head_foreground = rgb(pal.muted).into();
+        theme.table_hover = rgb(pal.hover).into();
     });
 }

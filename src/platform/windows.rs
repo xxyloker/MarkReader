@@ -37,6 +37,9 @@ pub fn configure_window(options: &mut WindowOptions, title: &str) {
 /// GPUI 侧不再介入——`zoom_window()` 只能最大化，无法还原。
 pub fn handle_titlebar_double_click(_window: &mut Window) {}
 
+/// 创建窗口时由平台直接应用 `WindowBounds::Maximized`，无需额外切换。
+pub fn apply_initial_window_state(_window: &mut Window, _maximized: bool) {}
+
 /// 渲染 Windows 窗口控制按钮（最小化 / 最大化 / 关闭）。
 ///
 /// 三个按钮交给系统处理：命中测试返回 `HTMINBUTTON` / `HTMAXBUTTON` / `HTCLOSE`，

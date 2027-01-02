@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=MarkReader
+Comment=参考 Typora 的 GPUI 原生 Markdown 编辑器
+Exec=markreader %F
+Icon=markreader
+Terminal=false
+Categories=Office;TextEditor;
+StartupWMClass=markreader

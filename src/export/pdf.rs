@@ -544,30 +544,8 @@ fn markdown_blocks(markdown: &str) -> Vec<PdfBlock> {
 }
 
 fn mermaid_text_lines(source: &str) -> Option<Vec<String>> {
-    use crate::preview::mermaid::{Diagram, parse_mermaid};
-    match parse_mermaid(source) {
-        Diagram::Flowchart(flow) => {
-            let mut lines = vec!["Mermaid 流程图".to_string()];
-            if flow.edges.is_empty() {
-                for node in &flow.nodes {
-                    lines.push(format!("• {}", node.label));
-                }
-            } else {
-                for edge in &flow.edges {
-                    let from = &flow.nodes[edge.from].label;
-                    let to = &flow.nodes[edge.to].label;
-                    let label = edge
-                        .label
-                        .as_ref()
-                        .map(|label| format!("（{label}）"))
-                        .unwrap_or_default();
-                    lines.push(format!("{from} → {to}{label}"));
-                }
-            }
-            Some(lines)
-        }
-        _ => None,
-    }
+    use crate::preview::mermaid::{diagram_text_lines, parse_mermaid};
+    diagram_text_lines(&parse_mermaid(source))
 }
 
 // ---------------------------------------------------------------------------

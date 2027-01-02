@@ -33,6 +33,9 @@ pub fn handle_titlebar_double_click(window: &mut Window) {
     window.titlebar_double_click();
 }
 
+/// 创建窗口时由平台直接应用 `WindowBounds::Maximized`，无需额外切换。
+pub fn apply_initial_window_state(_window: &mut Window, _maximized: bool) {}
+
 /// macOS 的窗口控制由系统红绿灯绘制，不渲染自绘按钮。
 pub fn render_window_controls(
     _pal: &Palette,

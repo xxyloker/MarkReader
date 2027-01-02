@@ -1,21 +1,11 @@
-//! Mermaid 插件：解析 ` ```mermaid ` 代码块并用原生 GPUI 元素绘制。
-//!
-//! 支持 `flowchart` / `graph`（TD / TB / LR / RL / BT）的节点、链式连线与
-//! 连线标签；其他图类型（如 sequenceDiagram）降级为带标记的代码块展示。
+//! 通用图模型与分层布局：flowchart / graph，以及其他图家族转进来的有向图。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
-use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::text::{MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, Hsla, IntoElement, SharedString, Window, div, px};
+use gpui_kit::{App, Div, Hsla, SharedString, div, px};
 
-/// 节点来自源文本的哪个 Mermaid 代码块。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MermaidData {
-    pub source: String,
-    pub diagram: Diagram,
-}
+use super::kit::{Skin, measure, truncate};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Direction {
@@ -27,6 +17,8 @@ pub enum Direction {
 pub struct FlowNode {
     pub id: String,
     pub label: String,
+    /// 节点内的附加行（类成员、ER 属性、需求条目等）。
+    pub details: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,64 +37,94 @@ pub struct Flowchart {
     pub layers: Vec<Vec<usize>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Diagram {
-    Flowchart(Flowchart),
-    Unsupported,
+#[cfg(test)]
+pub fn node(id: impl Into<String>, label: impl Into<String>) -> FlowNode {
+    FlowNode {
+        id: id.into(),
+        label: label.into(),
+        details: Vec::new(),
+    }
 }
 
-pub struct MermaidPlugin;
+/// 用节点与边构造分层图（自动计算层）。
+pub fn build_graph(direction: Direction, nodes: Vec<FlowNode>, edges: Vec<FlowEdge>) -> Flowchart {
+    let edges: Vec<FlowEdge> = edges
+        .into_iter()
+        .filter(|edge| edge.from < nodes.len() && edge.to < nodes.len())
+        .collect();
+    let layers = compute_layers(nodes.len(), &edges);
+    Flowchart {
+        direction,
+        nodes,
+        edges,
+        layers,
+    }
+}
 
-impl MarkdownPlugin for MermaidPlugin {
-    fn is_block(&self) -> bool {
-        true
+/// 便捷构造：`GraphBuilder` 按 id 追加节点与边（其他图解析器共用）。
+#[derive(Default)]
+pub struct GraphBuilder {
+    nodes: Vec<FlowNode>,
+    index: HashMap<String, usize>,
+    edges: Vec<FlowEdge>,
+}
+
+impl GraphBuilder {
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    fn name(&self) -> &str {
-        "mermaid"
-    }
-
-    fn parse(
-        &self,
-        node: &markdown_ast::Node,
-        _cx: &MarkdownParseContext<'_>,
-    ) -> Option<MarkdownNode> {
-        let markdown_ast::Node::Code(code) = node else {
-            return None;
-        };
-        if !code
-            .lang
-            .as_deref()
-            .is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"))
-        {
-            return None;
+    pub fn node(&mut self, id: &str, label: impl Into<String>) -> usize {
+        if let Some(&ix) = self.index.get(id) {
+            let label = label.into();
+            if !label.is_empty() {
+                self.nodes[ix].label = label;
+            }
+            return ix;
         }
-        let source = code.value.clone();
-        let diagram = parse_mermaid(&source);
-        Some(
-            MarkdownNode::new(
-                "mermaid",
-                MermaidData {
-                    source: source.clone(),
-                    diagram,
-                },
-            )
-            .text(source)
-            .markdown(format!("```mermaid\n{}\n```", code.value)),
-        )
+        let ix = self.nodes.len();
+        let label = label.into();
+        self.nodes.push(FlowNode {
+            id: id.to_string(),
+            label: if label.is_empty() {
+                id.to_string()
+            } else {
+                label
+            },
+            details: Vec::new(),
+        });
+        self.index.insert(id.to_string(), ix);
+        ix
     }
 
-    fn render(&self, node: &MarkdownNode, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let data = node.data::<MermaidData>().expect("mermaid node data");
-        match &data.diagram {
-            Diagram::Flowchart(flow) => render_flowchart(flow, cx),
-            Diagram::Unsupported => render_fallback(&data.source, cx),
+    pub fn add_detail(&mut self, id: &str, line: impl Into<String>) {
+        let ix = self.node(id, "");
+        let line = line.into();
+        if !line.trim().is_empty() {
+            self.nodes[ix].details.push(line);
         }
+    }
+
+    pub fn edge(&mut self, from: usize, to: usize, label: Option<String>, dashed: bool) {
+        self.edges.push(FlowEdge {
+            from,
+            to,
+            label,
+            dashed,
+        });
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    pub fn finish(self, direction: Direction) -> Flowchart {
+        build_graph(direction, self.nodes, self.edges)
     }
 }
 
 // ---------------------------------------------------------------------------
-// 解析
+// flowchart / graph 解析
 // ---------------------------------------------------------------------------
 
 struct Builder {
@@ -136,6 +158,7 @@ impl Builder {
         self.nodes.push(FlowNode {
             id: id.to_string(),
             label,
+            details: Vec::new(),
         });
         self.index.insert(id.to_string(), ix);
         ix
@@ -302,22 +325,54 @@ fn parse_statement(rest: &str, builder: &mut Builder) {
     }
 }
 
-fn compute_layers(nodes: usize, edges: &[FlowEdge]) -> Vec<Vec<usize>> {
+/// 分层：先用 DFS 忽略回边得到 DAG，再按拓扑序取最长路径作为层号。
+pub fn compute_layers(nodes: usize, edges: &[FlowEdge]) -> Vec<Vec<usize>> {
     if nodes == 0 {
         return Vec::new();
     }
-    let mut layer = vec![0usize; nodes];
-    for _ in 0..nodes {
-        let mut changed = false;
-        for edge in edges {
-            let target = layer[edge.from] + 1;
-            if target < nodes && layer[edge.to] < target {
-                layer[edge.to] = target;
-                changed = true;
-            }
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); nodes];
+    for edge in edges {
+        if edge.from < nodes && edge.to < nodes && edge.from != edge.to {
+            adj[edge.from].push(edge.to);
         }
-        if !changed {
-            break;
+    }
+    fn visit(v: usize, adj: &[Vec<usize>], state: &mut [u8], dag: &mut [Vec<usize>]) {
+        state[v] = 1;
+        for &w in &adj[v] {
+            match state[w] {
+                1 => continue, // 回边（成环）忽略，避免层号往复抬升
+                0 => visit(w, adj, state, dag),
+                _ => {}
+            }
+            dag[v].push(w);
+        }
+        state[v] = 2;
+    }
+    let mut state = vec![0u8; nodes];
+    let mut dag: Vec<Vec<usize>> = vec![Vec::new(); nodes];
+    for v in 0..nodes {
+        if state[v] == 0 {
+            visit(v, &adj, &mut state, &mut dag);
+        }
+    }
+    let mut indegree = vec![0usize; nodes];
+    for targets in &dag {
+        for &w in targets {
+            indegree[w] += 1;
+        }
+    }
+    let mut queue: VecDeque<usize> = (0..nodes).filter(|&v| indegree[v] == 0).collect();
+    let mut layer = vec![0usize; nodes];
+    while let Some(v) = queue.pop_front() {
+        let next = layer[v] + 1;
+        for &w in &dag[v] {
+            if layer[w] < next {
+                layer[w] = next;
+            }
+            indegree[w] -= 1;
+            if indegree[w] == 0 {
+                queue.push_back(w);
+            }
         }
     }
     let max_layer = layer.iter().copied().max().unwrap_or(0);
@@ -329,8 +384,8 @@ fn compute_layers(nodes: usize, edges: &[FlowEdge]) -> Vec<Vec<usize>> {
     layers
 }
 
-/// 解析 Mermaid 源码；非 flowchart 或解析不到任何节点时返回 Unsupported。
-pub fn parse_mermaid(source: &str) -> Diagram {
+/// 解析 flowchart / graph 源码；非该类型或解析不到节点时返回 `None`。
+pub fn parse_flowchart(source: &str) -> Option<Flowchart> {
     let mut direction = Direction::Vertical;
     let mut builder = Builder::new();
     let mut saw_header = false;
@@ -338,13 +393,10 @@ pub fn parse_mermaid(source: &str) -> Diagram {
     let first_line = source
         .lines()
         .map(str::trim)
-        .find(|line| !line.is_empty() && !line.starts_with("%%"));
-    let Some(first_line) = first_line else {
-        return Diagram::Unsupported;
-    };
+        .find(|line| !line.is_empty() && !line.starts_with("%%"))?;
     let first_lower = first_line.to_ascii_lowercase();
     if !first_lower.starts_with("flowchart") && !first_lower.starts_with("graph") {
-        return Diagram::Unsupported;
+        return None;
     }
 
     for raw_line in source.lines() {
@@ -396,10 +448,10 @@ pub fn parse_mermaid(source: &str) -> Diagram {
     }
 
     if builder.nodes.is_empty() {
-        return Diagram::Unsupported;
+        return None;
     }
     let layers = compute_layers(builder.nodes.len(), &builder.edges);
-    Diagram::Flowchart(Flowchart {
+    Some(Flowchart {
         direction,
         nodes: builder.nodes,
         edges: builder.edges,
@@ -415,27 +467,18 @@ const PAD: f32 = 16.0;
 const GAP_X: f32 = 40.0;
 const GAP_Y: f32 = 44.0;
 const NODE_H: f32 = 36.0;
+const DETAIL_LINE: f32 = 15.0;
 const MIN_NODE_W: f32 = 72.0;
-const MAX_NODE_W: f32 = 240.0;
+const MAX_NODE_W: f32 = 260.0;
 
+#[derive(Clone)]
 struct NodeBox {
     x: f32,
     y: f32,
     w: f32,
     h: f32,
     label: String,
-}
-
-impl Clone for NodeBox {
-    fn clone(&self) -> Self {
-        Self {
-            x: self.x,
-            y: self.y,
-            w: self.w,
-            h: self.h,
-            label: self.label.clone(),
-        }
-    }
+    details: Vec<String>,
 }
 
 struct EdgeLine {
@@ -452,32 +495,20 @@ struct FlowLayout {
     edges: Vec<EdgeLine>,
 }
 
-fn is_wide(ch: char) -> bool {
-    matches!(
-        ch as u32,
-        0x1100..=0x115F
-            | 0x2E80..=0xA4CF
-            | 0xAC00..=0xD7A3
-            | 0xF900..=0xFAFF
-            | 0xFE30..=0xFE4F
-            | 0xFF00..=0xFF60
-            | 0xFFE0..=0xFFE6
-            | 0x1F300..=0x1FAFF
-    )
-}
-
-fn node_width(label: &str) -> f32 {
-    let units: usize = label.chars().map(|c| if is_wide(c) { 2 } else { 1 }).sum();
-    ((units as f32) * 8.0 + 28.0).clamp(MIN_NODE_W, MAX_NODE_W)
+fn node_size(node: &FlowNode) -> (f32, f32) {
+    let label_w = measure(&node.label, 28.0, MIN_NODE_W, MAX_NODE_W);
+    let detail_w = node
+        .details
+        .iter()
+        .map(|line| measure(line, 28.0, MIN_NODE_W, MAX_NODE_W))
+        .fold(MIN_NODE_W, f32::max);
+    let h = NODE_H + node.details.len() as f32 * DETAIL_LINE + 4.0;
+    (label_w.max(detail_w).min(MAX_NODE_W), h)
 }
 
 #[allow(clippy::too_many_lines)]
 fn layout_flowchart(flow: &Flowchart) -> FlowLayout {
-    let sizes: Vec<(f32, f32)> = flow
-        .nodes
-        .iter()
-        .map(|node| (node_width(&node.label), NODE_H))
-        .collect();
+    let sizes: Vec<(f32, f32)> = flow.nodes.iter().map(node_size).collect();
     let mut boxes = vec![
         NodeBox {
             x: 0.0,
@@ -485,6 +516,7 @@ fn layout_flowchart(flow: &Flowchart) -> FlowLayout {
             w: MIN_NODE_W,
             h: NODE_H,
             label: String::new(),
+            details: Vec::new(),
         };
         flow.nodes.len()
     ];
@@ -502,13 +534,18 @@ fn layout_flowchart(flow: &Flowchart) -> FlowLayout {
                     sum + GAP_X * (layer.len().saturating_sub(1) as f32)
                 })
                 .collect();
+            let row_heights: Vec<f32> = flow
+                .layers
+                .iter()
+                .map(|layer| layer.iter().map(|&ix| sizes[ix].1).fold(0.0f32, f32::max))
+                .collect();
             let max_row = row_widths.iter().copied().fold(0.0f32, f32::max).max(160.0);
             width = max_row + PAD * 2.0;
-            let layer_count = flow.layers.len();
-            height = PAD * 2.0 + layer_count as f32 * (NODE_H + GAP_Y)
-                - if layer_count > 0 { GAP_Y } else { 0.0 };
+            height = PAD * 2.0
+                + row_heights.iter().sum::<f32>()
+                + GAP_Y * (flow.layers.len().saturating_sub(1) as f32);
+            let mut y = PAD;
             for (layer_ix, layer) in flow.layers.iter().enumerate() {
-                let y = PAD + layer_ix as f32 * (NODE_H + GAP_Y);
                 let mut x = PAD + (max_row - row_widths[layer_ix]) / 2.0;
                 for &ix in layer {
                     let (w, h) = sizes[ix];
@@ -516,9 +553,15 @@ fn layout_flowchart(flow: &Flowchart) -> FlowLayout {
                     boxes[ix].y = y;
                     boxes[ix].w = w;
                     boxes[ix].h = h;
-                    boxes[ix].label = flow.nodes[ix].label.clone();
+                    boxes[ix].label = truncate(&flow.nodes[ix].label, 28);
+                    boxes[ix].details = flow.nodes[ix]
+                        .details
+                        .iter()
+                        .map(|line| truncate(line, 28))
+                        .collect();
                     x += w + GAP_X;
                 }
+                y += row_heights[layer_ix] + GAP_Y;
             }
         }
         Direction::Horizontal => {
@@ -531,7 +574,8 @@ fn layout_flowchart(flow: &Flowchart) -> FlowLayout {
                 .layers
                 .iter()
                 .map(|layer| {
-                    layer.len() as f32 * NODE_H + GAP_Y * (layer.len().saturating_sub(1) as f32)
+                    let sum: f32 = layer.iter().map(|&ix| sizes[ix].1).sum();
+                    sum + GAP_Y * (layer.len().saturating_sub(1) as f32)
                 })
                 .collect();
             let max_col_h = col_heights
@@ -557,7 +601,12 @@ fn layout_flowchart(flow: &Flowchart) -> FlowLayout {
                     boxes[ix].y = y;
                     boxes[ix].w = w;
                     boxes[ix].h = h;
-                    boxes[ix].label = flow.nodes[ix].label.clone();
+                    boxes[ix].label = truncate(&flow.nodes[ix].label, 28);
+                    boxes[ix].details = flow.nodes[ix]
+                        .details
+                        .iter()
+                        .map(|line| truncate(line, 28))
+                        .collect();
                     y += h + GAP_Y;
                 }
                 x += col_widths[layer_ix] + GAP_X;
@@ -736,7 +785,7 @@ fn paint_edges(edges: &[EdgeLine], line_color: Hsla, mut diagram: Div) -> Div {
     diagram
 }
 
-fn render_flowchart(flow: &Flowchart, cx: &mut App) -> Div {
+fn render_flowchart_with(flow: &Flowchart, skin: &Skin) -> Div {
     let FlowLayout {
         width,
         height,
@@ -751,13 +800,12 @@ fn render_flowchart(flow: &Flowchart, cx: &mut App) -> Div {
                 .map(|(x, y, text)| (*x, *y, SharedString::from(text.clone())))
         })
         .collect();
-    let theme = cx.theme();
-    let fg = theme.colors.foreground;
-    let border = theme.colors.border;
-    let container_bg = theme.colors.muted;
-    let node_bg = theme.colors.background;
-    let muted_fg = theme.colors.muted_foreground;
-    let font = theme.font_family.clone();
+    let fg = skin.fg;
+    let border = skin.border;
+    let container_bg = skin.panel;
+    let node_bg = skin.card;
+    let muted_fg = skin.muted_fg;
+    let font = skin.font.clone();
 
     let mut diagram = div()
         .relative()
@@ -766,31 +814,41 @@ fn render_flowchart(flow: &Flowchart, cx: &mut App) -> Div {
         .rounded_md()
         .bg(container_bg)
         .border_1()
-        .border_color(border);
+        .border_color(skin.frame_border);
 
     diagram = paint_edges(&edges, muted_fg, diagram);
 
     for node in nodes {
-        diagram = diagram.child(
-            div()
-                .absolute()
-                .left(px(node.x))
-                .top(px(node.y))
-                .w(px(node.w))
-                .h(px(node.h))
-                .flex()
-                .items_center()
-                .justify_center()
-                .px_2()
-                .rounded_md()
-                .bg(node_bg)
-                .border_1()
-                .border_color(border)
-                .font_family(font.clone())
-                .text_color(fg)
-                .text_sm()
-                .child(SharedString::from(node.label)),
-        );
+        let mut box_el = div()
+            .absolute()
+            .left(px(node.x))
+            .top(px(node.y))
+            .w(px(node.w))
+            .h(px(node.h))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_0p5()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(node_bg)
+            .border_1()
+            .border_color(border)
+            .font_family(font.clone())
+            .text_color(fg)
+            .text_sm()
+            .child(SharedString::from(node.label.clone()));
+        for line in &node.details {
+            box_el = box_el.child(
+                div()
+                    .text_xs()
+                    .text_color(muted_fg)
+                    .child(SharedString::from(line.clone())),
+            );
+        }
+        diagram = diagram.child(box_el);
     }
 
     for (x, y, label) in edge_labels {
@@ -801,47 +859,20 @@ fn render_flowchart(flow: &Flowchart, cx: &mut App) -> Div {
                 .top(px(y))
                 .px_1()
                 .rounded_sm()
-                .bg(container_bg)
+                .bg(skin.edge_label_bg)
                 .text_xs()
-                .text_color(muted_fg)
+                .text_color(fg)
                 .child(label),
         );
     }
 
-    div().w_full().flex().justify_center().py_2().child(diagram)
+    div().w_full().flex().justify_center().child(diagram)
 }
 
-fn render_fallback(source: &str, cx: &mut App) -> Div {
-    let theme = cx.theme();
-    let bg = theme.colors.muted;
-    let border = theme.colors.border;
-    let fg = theme.colors.foreground;
-    let muted = theme.colors.muted_foreground;
-    let mono = theme.mono_font_family.clone();
-    div().w_full().py_2().child(
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_3()
-            .rounded_md()
-            .bg(bg)
-            .border_1()
-            .border_color(border)
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(muted)
-                    .child("Mermaid（暂不支持该图类型，显示源码）"),
-            )
-            .child(
-                div()
-                    .font_family(mono)
-                    .text_sm()
-                    .text_color(fg)
-                    .child(SharedString::from(source.trim().to_string())),
-            ),
-    )
+/// 绘制任意分层图（flowchart 以及类图 / 状态图 / ER / 需求 / C4 / 架构 / 思维导图）。
+pub fn render_graph(flow: &Flowchart, cx: &App) -> Div {
+    let skin = Skin::new(cx);
+    render_flowchart_with(flow, &skin)
 }
 
 #[cfg(test)]
@@ -851,9 +882,7 @@ mod tests {
     #[test]
     fn parses_flowchart_nodes_edges_and_labels() {
         let source = "flowchart TD\n    A[开始] --> B{判断}\n    B -->|是| C(结束)\n    B -.-> D[取消]\n    style A fill:#fff\n";
-        let Diagram::Flowchart(flow) = parse_mermaid(source) else {
-            panic!("should parse as flowchart");
-        };
+        let flow = parse_flowchart(source).expect("should parse as flowchart");
         assert_eq!(flow.direction, Direction::Vertical);
         let labels: Vec<&str> = flow.nodes.iter().map(|n| n.label.as_str()).collect();
         assert_eq!(labels, vec!["开始", "判断", "结束", "取消"]);
@@ -865,10 +894,7 @@ mod tests {
 
     #[test]
     fn parses_chains_and_horizontal_direction() {
-        let flow = match parse_mermaid("graph LR; A --> B --> C") {
-            Diagram::Flowchart(flow) => flow,
-            _ => panic!("should parse"),
-        };
+        let flow = parse_flowchart("graph LR; A --> B --> C").expect("should parse");
         assert_eq!(flow.direction, Direction::Horizontal);
         assert_eq!(flow.nodes.len(), 3);
         assert_eq!(flow.edges.len(), 2);
@@ -877,24 +903,23 @@ mod tests {
     }
 
     #[test]
-    fn unknown_diagrams_fall_back() {
-        assert_eq!(
-            parse_mermaid("sequenceDiagram\nA->>B: hi"),
-            Diagram::Unsupported
-        );
-        assert_eq!(parse_mermaid(""), Diagram::Unsupported);
-    }
-
-    #[test]
     fn layouts_nodes_without_overlap() {
-        let Diagram::Flowchart(flow) = parse_mermaid("flowchart TD\nA --> B\nA --> C") else {
-            panic!("should parse");
-        };
+        let flow = parse_flowchart("flowchart TD\nA --> B\nA --> C").expect("should parse");
         let layout = layout_flowchart(&flow);
         assert!(layout.width > 0.0 && layout.height > 0.0);
         let b = &layout.nodes[1];
         let c = &layout.nodes[2];
         assert!(c.x >= b.x + b.w, "同一层节点不应重叠");
         assert!(layout.edges.len() == 2);
+    }
+
+    #[test]
+    fn details_and_truncation_are_bounded() {
+        let mut item = node("A", "一个非常长的节点名称用来测试截断逻辑是否生效");
+        item.details = vec!["成员一".to_string()];
+        let (w, h) = node_size(&item);
+        assert!(w <= MAX_NODE_W);
+        assert!(h > NODE_H);
+        assert!(crate::preview::mermaid::kit::is_wide('中'));
     }
 }
