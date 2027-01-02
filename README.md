@@ -3,7 +3,7 @@
 参考 [Typora](https://typora.io/) 观感的原生 Markdown 编辑器：**Rust + GPUI**（Zed 的 UI 框架）编写，
 采用「**源码编辑 + 分栏实时预览**」模式（不做 WYSIWYG）。
 
-> 方案与里程碑见 [`doc/plan.md`](doc/plan.md)；Windows 安装包由 Inno Setup 6 打包，Linux 提供 `.deb` 与便携 `tar.gz`（`installer/build-linux.sh`），实机验证记录见 [`doc/linux-verification.md`](doc/linux-verification.md)。
+> 方案与里程碑见 [`doc/plan.md`](doc/plan.md)；安装包：Windows 由 Inno Setup 6 打包（`installer/build.ps1`）、Linux 由 `installer/build-linux.sh` 生成 `.deb` / 便携 `tar.gz`、macOS 由 `installer/build-macos.sh` 生成 `.app` / `.dmg` / `.zip`，实机验证记录见 [`doc/linux-verification.md`](doc/linux-verification.md)。
 
 ![浅色主题 · 分屏预览](doc/screenshots/light-split.png)
 
@@ -59,7 +59,8 @@
 
 - Windows：Inno Setup 6 安装包（`installer/`）：x64，默认按当前用户安装（向导中可切换为所有用户）；开始菜单快捷方式写入 AppUserModelID（与程序内 AUMID 一致，避免任务栏分身）、可选桌面快捷方式与卸载程序；中文安装向导
 - Linux：`installer/build-linux.sh` 生成 `.deb`（`/usr/bin/markreader` + `/usr/share/applications/markreader.desktop` + hicolor 各尺寸图标 + 维护脚本）与便携 `tar.gz`
-- 推送 `v*` tag 时 `.github/workflows/release.yml` 自动构建 Windows 安装包与 Linux 包并上传到 GitHub Release（Windows **只发布安装包，不提供裸 exe**）
+- macOS：`installer/build-macos.sh` 用 cargo-bundle 生成 `MarkReader.app` 并打包为 `.dmg` / `.zip`，默认同时构建 Apple Silicon（`aarch64-apple-darwin`）与 Intel（`x86_64-apple-darwin`）两个架构，ad-hoc 签名
+- 推送 `v*` tag 时 `.github/workflows/release.yml` 自动构建三平台安装包并上传到 GitHub Release（Windows **只发布安装包，不提供裸 exe**）
 
 ## 截图
 
@@ -119,6 +120,7 @@
 | PDF 导出 | `printpdf` 0.7（字体子集化）+ `ttf-parser` 0.25（字形宽度与换行） |
 | Windows 打包 | Inno Setup 6（`installer/markreader.iss` + `installer/build.ps1`，中文语言包 `ChineseSimplified.isl`） |
 | Linux 打包 | `dpkg-deb`（`installer/build-linux.sh`，生成 `.deb` 与便携 `tar.gz`，依赖仅按二进制实际符号推算） |
+| macOS 打包 | `cargo-bundle` + `installer/build-macos.sh`（`.app` → `.dmg` / `.zip`，ad-hoc 签名） |
 
 ## 构建与运行
 
@@ -164,6 +166,23 @@ sh installer/build-linux.sh
 - **glibc 兼容性**：`.deb` 只能安装到 glibc 不低于构建机的系统；在 Ubuntu 26.04（glibc 2.43）本机构建的包需要同等或更新系统，面向更多发行版发布时请在较老基线（如 CI 的 `ubuntu-24.04`，glibc 2.39）上构建；本机也可以用 `MARKREADER_BIN=target/x86_64-unknown-linux-gnu/release/markreader sh installer/build-linux.sh` 指定 `cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.39` 交叉编译的低 glibc 二进制
 - 便携包 `tar.gz`：解包后得到 `markreader` 可执行文件与 `assets/`（图标、`install-linux-icon.sh`、`markreader.desktop`），运行 `sh assets/install-linux-icon.sh "$(command -v markreader)"` 安装图标与桌面入口
 
+### macOS 安装包（.app / dmg / zip）
+
+macOS 的 `.app` / `.dmg` / `.zip` 由 `installer/build-macos.sh` 打包（需在 macOS 上执行，依赖 Xcode CLT 与 `cargo-bundle`）：
+
+```bash
+cargo install cargo-bundle --locked
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+sh installer/build-macos.sh
+# → target/installer/markreader-<版本>-aarch64-apple-darwin.{dmg,zip}
+# → target/installer/markreader-<版本>-x86_64-apple-darwin.{dmg,zip}
+```
+
+- 版本号默认取 `Cargo.toml` 的 `version`，也可用 `sh installer/build-macos.sh 0.2.0` 指定；只打单个架构时在后面追加目标，如 `sh installer/build-macos.sh 0.2.0 aarch64-apple-darwin`
+- 应用名与图标来自 `Cargo.toml` 的 `[package.metadata.bundle]`（`MarkReader` / `assets/icon.icns`）；脚本会对 `.app` 做 `codesign --force --deep --sign -`（ad-hoc 签名）
+- 未做 Developer ID 签名与公证：首次打开需右键「打开」；若提示「已损坏」，执行 `xattr -dr com.apple.quarantine /Applications/MarkReader.app`
+- CI：`release.yml` 的 `macos-package` job 在 `macos-latest` 上交叉编译两个架构并串行打包
+
 ### Linux 本机说明（无开发包的机器）
 
 本机未安装 fontconfig / libxkbcommon / libxcb 的开发包，仓库通过两层配置解决：
@@ -201,8 +220,8 @@ MarkReader/
 ├── Cargo.toml                  # gpui-kit 1.2 + merman + tree-sitter 语言特性 + pulldown-cmark …
 ├── build.rs                    # 仅 Windows：用 embed-resource 把 assets/icon.ico 嵌入 exe
 ├── assets/                     # 应用图标与脚本：gen_icon.py / install-linux-icon.sh / install-windows-shortcut.ps1 / icon.svg / icon.png / icon.ico / icon.icns / icon.rc / markreader.desktop
-├── installer/                  # 安装包：Windows（markreader.iss / build.ps1 / ChineseSimplified.isl）与 Linux（build-linux.sh）
-├── .github/workflows/          # quality.yml（fmt / clippy / test）、release.yml（tag 构建并发布 Windows / Linux 安装包）
+├── installer/                  # 安装包：Windows（markreader.iss / build.ps1 / ChineseSimplified.isl）、Linux（build-linux.sh）、macOS（build-macos.sh）
+├── .github/workflows/          # quality.yml（fmt / clippy / test）、release.yml（tag 构建并发布三平台安装包）
 ├── .cargo/                     # 本机 Linux 构建环境配置（fontconfig dlopen + 库符号链接）
 ├── doc/
 │   ├── plan.md                 # 方案与里程碑
@@ -268,4 +287,4 @@ MarkReader/
 - 自定义主题颜色（`custom_theme`）与快捷键（`keybindings`）修改后需重启生效；Git 集成、工作区全文搜索尚未实现。
 - Windows 安装包未做代码签名，首次运行可能触发 SmartScreen 提示；安装包按 x64 打包。
 - Linux `.deb` 未做签名，且 `Depends: libc6` 按构建机实际引用的 glibc 版本写入：在新系统上构建的包无法安装到老发行版；跨发行版分发建议用 CI（`ubuntu-24.04`）构建或使用便携 `tar.gz`。
-- macOS 未实测；Linux 原生 Wayland 下任务栏图标由桌面环境按 `app_id`（`markreader`）匹配 `.desktop` 文件，可安装 `assets/markreader.desktop` 与 `assets/icon.png` 到 `~/.local/share/applications/` 与 `~/.local/share/icons/hicolor/256x256/apps/markreader.png`。
+- macOS 未实机验证过界面行为（仅交叉编译与打包通过）；macOS 安装包未做 Developer ID 签名与公证（ad-hoc 签名，首次打开需右键「打开」）；Linux 原生 Wayland 下任务栏图标由桌面环境按 `app_id`（`markreader`）匹配 `.desktop` 文件，可安装 `assets/markreader.desktop` 与 `assets/icon.png` 到 `~/.local/share/applications/` 与 `~/.local/share/icons/hicolor/256x256/apps/markreader.png`。
