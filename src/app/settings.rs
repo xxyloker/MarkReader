@@ -13,7 +13,7 @@ use super::chrome::{icon_button, text_button};
 use crate::config;
 use crate::i18n;
 use crate::preview;
-use crate::theme::Palette;
+use crate::theme::{self, Palette};
 
 /// 快捷键展示条目：（中文说明，配置动作名，默认按键）。
 const SHORTCUT_ROWS: &[(&str, &str, &str)] = &[
@@ -137,22 +137,22 @@ impl MarkReaderApp {
     fn settings_appearance(&self, pal: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let theme_control = div()
             .flex()
+            .flex_wrap()
+            .justify_end()
             .items_center()
             .gap_1()
-            .child(text_button(
-                pal,
-                "set-theme-light",
-                i18n::SETTINGS_LIGHT,
-                !self.dark,
-                cx.listener(|this, _event, window, cx| this.set_theme_dark(false, window, cx)),
-            ))
-            .child(text_button(
-                pal,
-                "set-theme-dark",
-                i18n::SETTINGS_DARK,
-                self.dark,
-                cx.listener(|this, _event, window, cx| this.set_theme_dark(true, window, cx)),
-            ))
+            .children(theme::PRESETS.iter().map(|preset| {
+                let id = preset.id;
+                text_button(
+                    pal,
+                    preset.element_id,
+                    preset.name,
+                    self.theme_id == id,
+                    cx.listener(move |this, _event, window, cx| {
+                        this.set_theme(id, window, cx);
+                    }),
+                )
+            }))
             .into_any_element();
 
         let font_control = div()

@@ -28,6 +28,7 @@ use crate::editor;
 use crate::export;
 use crate::fs;
 use crate::i18n;
+use crate::platform;
 use crate::preview;
 use crate::theme::{self, Palette};
 use crate::workspace::{SidebarTab, Workspace};
@@ -130,6 +131,8 @@ pub struct MarkReaderApp {
     rendered: HashMap<u64, String>,
 
     dark: bool,
+    /// 当前预置主题 id（`config.json` 的 `theme`，见 `theme::PRESETS`）
+    theme_id: &'static str,
     view_mode: ViewMode,
     sidebar_visible: bool,
     auto_save: bool,
@@ -168,11 +171,12 @@ impl MarkReaderApp {
     /// 创建根视图并恢复上次会话（工作区、打开的文件、激活项、主题、视图模式）。
     pub fn new(window: &mut Window, cx: &mut Context<Self>, initial: Option<PathBuf>) -> Self {
         let config = config::load();
-        let dark = config.effective_dark();
+        let preset = config.theme_preset();
+        let dark = preset.dark;
         let custom_palette = config
             .custom_theme
             .as_ref()
-            .map(|theme| theme.resolve(Palette::for_dark(dark)));
+            .map(|theme| theme.resolve(preset.palette));
         let view_mode = ViewMode::from_config(config.view_mode.as_deref());
         let sidebar_visible = config.sidebar.unwrap_or(true);
         let auto_save = config.auto_save.unwrap_or(true);
@@ -193,6 +197,11 @@ impl MarkReaderApp {
             workspace.set_folder(Some(folder));
         }
 
+        let start_maximized = config
+            .window
+            .as_ref()
+            .is_some_and(|geometry| geometry.maximized);
+
         let mut app = Self {
             workspace,
             editors: HashMap::new(),
@@ -203,6 +212,7 @@ impl MarkReaderApp {
             editor_target_blocks: HashMap::new(),
             rendered: HashMap::new(),
             dark,
+            theme_id: preset.id,
             view_mode,
             sidebar_visible,
             auto_save,
@@ -215,7 +225,8 @@ impl MarkReaderApp {
             close_prompting: false,
             close_hook_installed: false,
             window_handle: None,
-            window_geometry: None,
+            // 以配置中的几何起算：启动即最大化时保留上次的还原尺寸
+            window_geometry: config.window.clone(),
             fs_watcher: fs::FsWatcher::new(),
             external_checks: HashSet::new(),
             suppress_editor_sync: None,
@@ -255,12 +266,14 @@ impl MarkReaderApp {
         app.refresh_watch_targets(cx);
         app.spawn_watcher_poll(cx);
         app.spawn_scroll_poll(cx);
+        // 上次退出时最大化：部分平台（Linux）创建窗口不应用最大化，需主动切换
+        platform::apply_initial_window_state(window, start_maximized);
         app
     }
 
     pub(crate) fn palette(&self) -> Palette {
         self.custom_palette
-            .unwrap_or_else(|| Palette::for_dark(self.dark))
+            .unwrap_or_else(|| theme::resolve(Some(self.theme_id), self.dark).palette)
     }
 
     // ------------------------------------------------------------------
@@ -800,37 +813,43 @@ impl MarkReaderApp {
     // ------------------------------------------------------------------
 
     fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dark = !self.dark;
-        self.refresh_custom_palette();
-        theme::apply_theme_with_palette(self.dark, self.custom_palette, Some(window), cx);
-        self.save_config(cx);
-        cx.notify();
+        let target = theme::default_preset(!self.dark);
+        self.set_theme(target.id, window, cx);
     }
 
-    /// 指定浅色 / 深色主题（设置面板用）。
-    pub(super) fn set_theme_dark(
+    /// 切换到指定预置主题（设置面板与顶栏按钮用）。
+    pub(super) fn set_theme(
         &mut self,
-        dark: bool,
+        id: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.dark == dark {
+        let Some(preset) = theme::preset(id) else {
+            return;
+        };
+        if self.theme_id == preset.id {
             return;
         }
-        self.dark = dark;
+        self.theme_id = preset.id;
+        self.dark = preset.dark;
+        if let Some(custom) = self.config.custom_theme.as_mut() {
+            custom.dark = Some(preset.dark);
+        }
         self.refresh_custom_palette();
-        theme::apply_theme_with_palette(self.dark, self.custom_palette, Some(window), cx);
+        let palette = self.palette();
+        theme::apply_theme_with_palette(self.dark, Some(palette), Some(window), cx);
         self.save_config(cx);
         cx.notify();
     }
 
-    /// 根据 config.custom_theme 重新解析自定义调色板。
+    /// 根据 config.custom_theme 重新解析自定义调色板（基于当前预置主题配色）。
     fn refresh_custom_palette(&mut self) {
+        let base = theme::resolve(Some(self.theme_id), self.dark).palette;
         self.custom_palette = self
             .config
             .custom_theme
             .as_ref()
-            .map(|theme| theme.resolve(Palette::for_dark(self.dark)));
+            .map(|theme| theme.resolve(base));
     }
 
     /// 开启 / 关闭自定义主题（config.json 的 custom_theme）。
@@ -850,7 +869,8 @@ impl MarkReaderApp {
             self.config.custom_theme = None;
             self.custom_palette = None;
         }
-        theme::apply_theme_with_palette(self.dark, self.custom_palette, Some(window), cx);
+        let palette = self.palette();
+        theme::apply_theme_with_palette(self.dark, Some(palette), Some(window), cx);
         self.save_config(cx);
         cx.notify();
     }
@@ -965,7 +985,7 @@ impl MarkReaderApp {
     /// 把当前状态写回 `config.json`。
     fn save_config(&mut self, cx: &mut Context<Self>) {
         let config = Config {
-            theme: Some(if self.dark { "dark" } else { "light" }.to_string()),
+            theme: Some(self.theme_id.to_string()),
             folder: self.workspace.folder.clone(),
             open_files: self
                 .workspace
@@ -1595,7 +1615,19 @@ impl Render for MarkReaderApp {
         if self.window_handle.is_none() {
             self.window_handle = Some(window.window_handle());
         }
-        self.window_geometry = Some(window_geometry(window.window_bounds()));
+        // 用 inner_window_bounds 排除 Linux 客户端装饰的阴影内边距（20px/边）；
+        // 用 window_bounds 会把外框尺寸写回配置，导致每次重启窗口长宽各增 40px。
+        // 最大化时保留上次非最大化的几何（Linux 的 gpui 不提供还原尺寸）；
+        // Windows / macOS 上 inner_window_bounds 与 window_bounds 等价。
+        let live = window.inner_window_bounds();
+        let maximized = window.is_maximized();
+        if maximized && self.window_geometry.is_some() {
+            if let Some(geometry) = self.window_geometry.as_mut() {
+                geometry.maximized = true;
+            }
+        } else {
+            self.window_geometry = Some(window_geometry(live));
+        }
 
         let pal = self.palette();
         let maximized = window.is_maximized();

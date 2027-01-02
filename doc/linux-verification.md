@@ -31,10 +31,47 @@
 
 ## 三、本轮未处理的已知遗留（Linux 同样存在，除非另有说明）
 
-1. **任务栏图标 / 应用图标未嵌入**：Windows 需要 `.ico` 资源 + `build.rs`（`gpui_platform_windows` 用 `LoadImageW(hInstance, 1)`），本轮只调用了 `cx.set_app_identity("MarkReader.MarkReader", "MarkReader")` 设 AUMID。需要先决定图标资产来源。
+1. **任务栏图标 / 应用图标（已补充，Windows 实机待验证）**：已新增 `assets/icon.{svg,png,ico,icns}`（Zed 风格炭黑底：中性灰垂直渐变 + 右上柔光 + 轻微暗角 + 细颗粒噪点；`][` 括号 + 上下双 V，上白下灰）与 `build.rs`（Windows 用 `embed-resource` 把 `.ico` 嵌入 exe，资源 id 1，对应 `gpui_platform_windows` 的 `LoadImageW(hInstance, 1)`），X11 通过 `WindowOptions.icon` 设置；`cx.set_app_identity("MarkReader.MarkReader", "MarkReader")` 设置 AUMID。
 2. **打开文件对话框无扩展名过滤**：`gpui` 的 `PathPromptOptions` 没有 filters 字段，应用无法指定「仅 Markdown」。
 3. **标题栏尺寸与 Windows 惯例的差距**：高度 42px、按钮 40×28、关闭按钮距右缘 8px（原生约 46×32 贴顶贴右）。属设计取舍，本轮未改。
 4. **标题栏按钮间的 4px 缝隙、分隔线不可拖动**：Windows 下只有品牌区与文档标题区是拖动区（含按钮的容器不能标 Drag，否则子按钮点击会被系统吞掉）。Linux/macOS 整条标题栏可拖。
 5. **状态栏恒显示 `UTF-8`**：不区分实际编码 / BOM / 行尾（`src/app/chrome.rs` 文案）。
 6. **孤立 `\r` 会被判成 CRLF**：`src/document/mod.rs` 的行尾判定。
 7. **自动保存遇目标文件被占用**：本轮加了 3 次 × 50ms 的重命名重试（`src/fs/mod.rs`），仍失败才报错；不改用「先删后写」以免丢失原子性。
+
+## 四、核验结果（Linux 实机，2027-01-02）
+
+环境：Ubuntu / GNOME（Wayland），窗口同时测了 XWayland（`unset WAYLAND_DISPLAY`）与原生 Wayland，缩放 2x。
+
+### C1 / C2 平台能力
+
+| # | 结论 | 依据 |
+| --- | --- | --- |
+| C1 | **切换（最大化/还原），无缺陷** | 源码：Wayland `zoom()` 在 `set_maximized` / `unset_maximized` 间切换；X11 发送 `_NET_WM_STATE` `Toggle`。实测：点自绘「□」后 XWayland 几何从 `2640×1720` → `4986×2816`，再点恢复；原生 Wayland 按钮标签「最大化」↔「还原」、最大时按钮 x 从 1179 → 2412；标题栏双击在两种后端都能切换。 |
+| C2 | **有实现，无缺陷** | 源码：Wayland `toplevel._move(seat, MousePress serial)`；X11 `send_moveresize(MOVERESIZE_MOVE)` → `_NET_WM_MOVERESIZE`（direction=8, button=1）。`chrome.rs` 的 `on_mouse_down → start_window_move()` 两边都有落点。真机拖动未能自动化（本会话 XWayland 的 XTest 扩展不可用，driver 合成事件不触发合成器指针抓取），需手工拖一下标题栏确认。 |
+
+### C3 ~ C15 行为回归
+
+| # | 结果 | 验证方式 |
+| --- | --- | --- |
+| C3 | ✅ 通过 | 关闭自监「×」弹出「有未保存的更改，是否保存？」（保存 / 不保存 / 取消）；点「取消」后窗口仍在、进程存活；点「不保存」后窗口关闭、进程退出，且磁盘文件保持原内容。 |
+| C4 | ✅ 通过 | 脏文档按 `Ctrl+Q` 弹出同一确认框；点「取消」后窗口不关。 |
+| C5 | ✅ 通过 | 打开设置后点遮罩（坐标 30,300）后设置面板消失（`settings-panel` 存在 1 → 0）；窗口几何全程不变，未触发拖动。 |
+| C6 | ✅ 通过 | `MARKREADER_PDF_DUMP` 导出：默认选到 `AR PL UMing CN`，`pdffonts` 为嵌入的 CID TrueType，`pdftotext` 中文与列表、代码块、`a/b` 公式均可提取；`MARKREADER_PDF_FONT=/.../DejaVuSans.ttf` 导出中文丢失、指向 `uming.ttc` 时中文正常，证明环境变量生效。 |
+| C7 | ✅ 通过 | 含 `![...](file:///home/...)` 的文档在预览区正确渲染图片（Linux 路径未受 Windows 盘符扇别影响）。 |
+| C8 | ✅ 通过 | 打开 GBK 编码文件：不打开文档，状态条红字提示「无法打开 …：不是 UTF-8 文本（可能是 GBK 或 UTF-16 编码）」（约 3.5s 消失）。 |
+| C9 | ✅ 通过 | 确认框三个按钮依次为 保存 / 不保存 / 取消；取消可中止关闭；点遮罩或直接关窗亦走同一确认回调。 |
+| C10 | ⚠️ 发现缺陷，已修 | 见下方「C10 修复」。修后：`config.json` 新增 `window` 字段；退出后重启还原可见尺寸（`900×620`）；最大化退出后重启回到最大化，再还原回 `900×620`；连续 3 次重启尺寸不再漂移。位置在 XWayland 下由 Mutter 接管，不保证恢复（原清单已注明合成器可能忽略）。 |
+| C11 | ✅ 通过 | `WM_NORMAL_HINTS` 报告最小 `720×480`；`resize 300×200` 被限制为 `720×480`。 |
+| C12 | ✅ 通过 | `strace -e openat`：5 次自动保存（写临时文件 + rename）期间对工作区目录无 `O_DIRECTORY` 打开（仅 `a.md` 自身读回做外部变更比较）；外部新建 `newfile.md` 后出现 1 次目录重扫。 |
+| C13 | ✅ 通过 | 把文档所在目录 `chmod 111` 后打开文档：状态条红字「无法监听 …：Permission denied (os error 13) about ["…"]」。 |
+| C14 | ✅ 代码核对通过 | `export_active_html` 对对话框路径调用 `ensure_extension(path, "html")`（无扩展名时补 `.html`；已有扩展名不覆盖）。原生保存对话框无法在无头环境自动点选，未做界面实测。 |
+| C15 | ✅ 通过 | 截图确认标题栏分隔线分别位于：品牌区后、导出按钮后、主题/设置后（窗口按钮前），无相邻重复；代码中 4 处 `divider()` 不相邻。 |
+
+### C10 修复
+
+1. **尺寸漂移**：`render()` 原先保存 `window.window_bounds()`，而 Linux（X11/Wayland）返回值包含 gpui-component 客户端装饰的 20px/边阴影内边距，尺寸比内容多 40px；下次启动又把外框当成请求尺寸，每次重启长宽各 +40、位置向中心偏移 20。改为 `window.inner_window_bounds()`（Linux 会扣除 insets；Windows / macOS 与 `window_bounds()` 等价，行为不变）。
+2. **还原尺寸丢失**：Linux 的 gpui 最大化窗口不提供还原尺寸，原先会把全屏尺寸写进 `width/height`。改为最大化时保留上一次非最大化的几何，只把 `maximized` 置 true；启动时以 `config.window` 初始化，避免「启动即最大化」丢失还原尺寸。
+3. **启动最大化不生效**：gpui 的 X11/Wayland 后端创建窗口时忽略 `WindowBounds::Maximized`。新增 `platform::apply_initial_window_state(window, maximized)`：Linux 在启动后主动 `zoom_window()`，Windows / macOS 为空实现（仍由平台按 `WindowBounds::Maximized` 处理）。
+
+修复涉及：`src/app/mod.rs`、`src/platform/{mod,linux,windows,macos}.rs`。已验：`cargo check --all-targets --features driver`、`cargo test`（37 passed）、Windows 与 macOS 交叉编译均通过；本机 Linux 重跑 C10 三个场景通过。
