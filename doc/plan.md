@@ -41,7 +41,7 @@
   - 文件对话框用 GPUI 内置 `prompt_for_paths` / `prompt_for_new_path`，无需 `rfd`（Linux 走 xdg portal）。
   - 语法高亮已启用：markdown、markdown-inline、rust、python、js、ts、bash、yaml、toml、html、css、go、c。
   - 本机构建环境：`.cargo/config.toml`（`RUST_FONTCONFIG_DLOPEN=1` + `LIBRARY_PATH=.cargo/lib`）与无版本号库符号链接。
-- 已实现能力详见 `README.md`「功能」；单元测试 58 个（解析 / 大纲 / 字数 / 块级行范围 / 文档模型 / 文件树 / 配置 / 主题与预置主题 / 导出 / PDF 排版 / 原子写 / 图片解析 / 公式转换 / Mermaid 各图类型解析与布局 / 图片资源）。
+- 已实现能力详见 `README.md`「功能」；单元测试 40 个（解析 / 大纲 / 字数 / 块级行范围 / 文档模型 / 文件树 / 配置 / 主题与预置主题 / 导出 / PDF 排版 / 原子写 / 图片解析 / 公式转换 / Mermaid 渲染 / 图片资源）。
 - 界面主要元素带稳定 `id` 与无障碍标签，可用 gpui-kit driver（`--features driver`）做点击 / 输入 / 按键自动化验证。
 
 ## 4. 系统架构
@@ -85,7 +85,7 @@
 | `export/` | HTML（pulldown-cmark + 主题 CSS）；PDF（M4 评估 Typst 或外部打印） |
 | `fs/` | 打开/新建/保存/另存、`notify` 监听、自动保存、最近文件持久化、原子写 |
 | `config/` | 配置读写（序列化、默认值、迁移）、设置项（主题、字号、字体、自动保存、行为开关） |
-| `theme/` | 6 套预置主题（默认浅色 / 深色为 GitHub Light / Ayu Dark，另有古籍、One Dark、Nord、Dracula）与调色板（`presets.rs`），注入 gpui-kit 全局 `Theme` |
+| `theme/` | 7 套预置主题（默认浅色 / 深色为 GitHub Light / Ayu Dark，另有古籍、One Dark、Nord、Dracula、RustRover Dark）与调色板（`presets.rs`），注入 gpui-kit 全局 `Theme` |
 | `i18n/` | 界面文案（中文/英文），可后置 |
 
 ## 6. 关键设计决策
@@ -106,7 +106,7 @@
 | **M0 可行性验证** | 依赖编译、`Editor` 加载/编辑 Markdown、`TextView` 渲染 GFM、Windows 中文输入、1MB 文件滚动、文件对话框方案 | Windows 上 demo 跑通，中文输入正常，版本锁定 | **基本完成（Linux）**：依赖 / 高亮 / GFM / 文件对话框已验证；Windows 与 1MB 滚动待测 |
 | **M1 单文件 MVP** | 打开/新建/保存/另存、脏标记与关闭提示；Editor + Markdown 高亮；实时预览（标题、段落、列表、引用、表格、代码块、图片、链接）；视图切换（仅编辑/仅预览/分栏）；亮暗主题、字号；基础快捷键 | 任意 `.md` 打开→编辑→保存回读一致；GFM 预览准确；输入法正常 | **已完成（Linux 验证）**：编辑→防抖预览→自动保存→回读一致；关闭提示 / 另存为对话框待手工确认；Windows 输入法待验证 |
 | **M2 工作区与编辑体验** | 打开文件夹、文件树、多标签、大纲；同步滚动；查找替换；自动保存、文件监听；最近文件、会话恢复 | 打开目录、多文件编辑、同步滚动对齐、外部修改可检测 | **已完成（Linux 验证）**：文件树、多标签、大纲、查找替换（Editor 内置 Ctrl+F/Ctrl+H）、自动保存、最近文件、会话恢复；同步滚动（编辑区 → 预览按块锚点 + `logical_scroll_top` 轮询反向同步，40ms）；`notify` 9 文件监听（外部修改自动重载 / 冲突提示，文件树自动刷新） |
-| **M3 渲染扩展与性能** | 数学公式、Mermaid（通过 Markdown 插件机制）；任务列表交互、Front Matter、脚注、TOC；增量解析、防抖、大文件策略；图片粘贴与资源管理 | 1MB+ 文档编辑不卡顿，公式/图表渲染正确 | **已完成（Linux 验证）**：Front Matter（`FrontmatterPlugin`）、脚注（原生）、TOC（`[TOC]` 可点击目录）、任务列表勾选改写源码、公式（`$...$` / `$$...$$` 轻量 TeX→Unicode 渲染）、Mermaid（23 种图类型原生绘制：flowchart/graph、sequence、zenuml、class、state、ER、requirement、C4、architecture、mindmap、gantt、journey、timeline、gitGraph、packet、kanban、block、pie、quadrant、xychart、sankey、radar、treemap）、1MB+ 大文件降级仅编辑、图片粘贴到 `assets/`；预览保持 120ms 防抖 + `TextView` 增量 `set_text` |
+| **M3 渲染扩展与性能** | 数学公式、Mermaid（通过 Markdown 插件机制）；任务列表交互、Front Matter、脚注、TOC；增量解析、防抖、大文件策略；图片粘贴与资源管理 | 1MB+ 文档编辑不卡顿，公式/图表渲染正确 | **已完成（Linux 验证）**：Front Matter（`FrontmatterPlugin`）、脚注（原生）、TOC（`[TOC]` 可点击目录）、任务列表勾选改写源码、公式（`$...$` / `$$...$$` 轻量 TeX→Unicode 渲染）、Mermaid（`merman` 0.12 纯 Rust 渲染：全部图类型生成 SVG 后经 gpui `SvgRenderer` 光栅化为图片，配色随应用主题编译为 merman Theme v2，后台线程渲染 + 缓存）、1MB+ 大文件降级仅编辑、图片粘贴到 `assets/`；预览保持 120ms 防抖 + `TextView` 增量 `set_text` |
 | **M4 导出与可配置** | HTML/PDF 导出；自定义主题与快捷键；设置界面；插件/扩展机制；可选 Git 集成、全文搜索 | 导出 HTML/PDF 正确，设置可持久化 | **已完成（核心，Linux 验证）**：HTML / PDF 导出（PDF 纯 Rust 排版 + 字体子集化）；设置面板（主题/字号/自动保存/同步滚动/自定义主题/快捷键/扩展列表）；自定义主题（`custom_theme`）与快捷键（`keybindings`）；预览插件注册 API（`register_preview_plugin`）；**可选未做**：Git 集成、全文搜索 |
 
 **第一阶段落地顺序**：M1 先做单文件最小闭环（编辑 → 预览 → 保存），但文档模型直接按多文档设计；M2 再接工作区。
@@ -114,13 +114,15 @@
 **M2 实现备忘**：
 
 - **同步滚动**：`doc.blocks()` 用 pulldown-cmark 给出块级行范围，编辑区顶部可见行 → 所在块 → `ListState::scroll_to` 对齐预览；反向因 `ScrollBounce` 接管滚轮不走 `ListState` 滚动回调，改为 40ms 轮询 `logical_scroll_top()` 取块起始行 → `EditorState::scroll_to_line`（目标行未排版时在 spawn 中迭代逼近）。程序滚动用抑制标记防止两侧互踢；状态栏可开关（配置项 `sync_scroll`）。
+- **预览宽度挡位**：`app/mod.rs` 的 `PreviewWidth`（`standard` 900 / `wide` 1200 / `full` 铺满）决定 `app/pane.rs` 预览外层容器的 `max_w`；仅预览模式下状态栏右侧显示「预览宽度」按钮（`app/chrome.rs` 的 `preview_width_selector`，基于 `Popover` 向上展开 900 / 1200 / 铺满菜单），选择后写入 `config.json` 的 `preview_width`；分屏与编辑模式不显示。
+- **面板宽度拖动**：`app/pane.rs` 的 `render_body` 用 gpui-kit `h_resizable` + `resizable_panel` 组成三栏（文件栏 / 主区域 / 大纲，两侧面板 `fixed` + `size_range(160..=520)`，隐藏时 `visible(false)`）；拖动结束由 `on_resize` 回调把两侧宽度写回 `MarkReaderApp` 与 `config.json` 的 `sidebar_width` / `outline_width`，启动时恢复。
 - **文件监听**：`notify 9` 的 `recommended_watcher`，监听工作区递归 + 已打开但位于工作区外文件的父目录；400ms 轮询合并事件，结构变化刷新文件树，已打开文档匹配后 120ms 防抖并比较统一换行后的文本——无本地修改自动重载，有修改则 `window.prompt` 冲突提示（重新加载 / 保留当前内容）。
 
 **M3 实现备忘**：
 
 - **Markdown 插件**：`preview/extensions.rs` 每次渲染构造 `MarkdownExtensions`（`frontmatter()` + 5 个插件：`FrontmatterPlugin`、`MathInlinePlugin`、`MathBlockPlugin`、`MermaidPlugin`、`TocPlugin`）；`parser_revision` 取标题列表哈希，标题变化才触发重新解析，渲染器每帧刷新不重解析。
 - **公式**：不引入 LaTeX 排版引擎，`preview/math.rs` 做 TeX → Unicode 美化转换（符号表、`\frac`、`\sqrt`、上/下标映射、`\text` 等）；未知命令降级为去掉反斜杠的名字。
-- **Mermaid**：目录 `preview/mermaid/` 按图类型分文件；`mod.rs` 根据首行关键字分发到对应解析器并用 GPUI 原生 div 绘制（不依赖浏览器/JS，也不引入 canvas）；flowchart / 类图 / 状态图 / ER / 需求图 / C4 / 架构图 / 思维导图共用 `graph.rs` 的分层布局（DFS 忽略回边 + 拓扑最长路径分层）；时序图用列/行绝对定位 + 生命线；图表类（饼图、象限图、柱线图、雷达、矩形树、桑基）用原生条形/网格绘制；配色取自 Mermaid v11 官方 `default` / `dark` 主题变量（`kit.rs` 的 `Skin`），随应用浅色 / 深色切换；PDF 导出通过 `diagram_text_lines` 将任意图转为文字关系。
+- **Mermaid**：与 Zed 相同做法——手写绘制全部删除，改用纯 Rust 的 `merman`（0.12，`all-diagrams` + `layout-cytoscape` + `layout-dagre` + `svg`）解析 / 布局 / 生成 SVG；`preview/mermaid/render.rs` 把应用配色编译为 merman Theme v2（`ThemeCompiler::compile_json`，`auto_fix_contrast`）并带上 `SvgPipeline::resvg_safe`，文本宽度由 gpui `SvgRenderer::measure_text_width` 回调提供（`DeterministicTextMeasurer::with_width_callback`）；SVG 经 `SvgRenderer::render_single_frame`（2 倍平滑）光栅化为 `RenderImage`，以 `img(ImageSource::Render(..))` 显示。`mod.rs` 按「源码 + 主题」缓存（`OnceLock` + `Task` 保持后台渲染存活，完成后 `refresh_windows` 重绘，超出 128 张或主题切换时淘汰并 `drop_image`）；渲染中 / 失败时显示源码块。PDF 导出不再解析图，mermaid 代码块按源码文本输出。
 - **任务 / TOC**：预览视图通过 `PreviewHooks` 暴露回调：`on_task_toggle` 根据 `TaskToggleEvent::marker_range()` 在编辑器中替换 `[ ]`/`[x]`；`TocPlugin` 的条目点击调用 `jump_to_outline`。任务勾选与图片粘贴后直接同步文档模型并立即刷新预览。
 - **大文件策略**：`LARGE_FILE_BYTES = 1_000_000`；超阈值文档预览实体置空，分屏预览区显示降级提示，`refresh_preview_for` / 同步滚动 / 预览轮询均跳过。
 - **图片粘贴**：`Editor::on_paste` 拦剪贴板 `Image` 与图片 `ExternalPaths`；`fs/images.rs` 写入文档同级 `assets/image-<时间戳>-<序号>.<扩展名>` 并返回 `![](assets/...)` 链接；未保存文档弹错误提示。
@@ -128,7 +130,7 @@
 
 **M4 实现备忘**：
 
-- **PDF 导出**：`export/pdf.rs` 用 `pulldown-cmark`（额外开启 `ENABLE_MATH`）提取块（标题/段落/列表/引用/代码/表格/脚注/front matter），`ttf-parser` 度量字形做 CJK 逐字 + 西文按词换行，`printpdf` 0.7（`font_subsetting` 特性）+ 外部 TTF 字体输出 A4 分页 PDF。字体优先选择同时含拉丁与中文字形且为 TrueType（glyf）轮廓的字体（避开 printpdf 嵌入 CFF 字体时丢非 CJK 字形的问题），可用 `MARKREADER_PDF_FONT` 覆盖；`[TOC]` 展开为标题列表，Mermaid flowchart 转为节点关系文字。
+- **PDF 导出**：`export/pdf.rs` 用 `pulldown-cmark`（额外开启 `ENABLE_MATH`）提取块（标题/段落/列表/引用/代码/表格/脚注/front matter），`ttf-parser` 度量字形做 CJK 逐字 + 西文按词换行，`printpdf` 0.7（`font_subsetting` 特性）+ 外部 TTF 字体输出 A4 分页 PDF。字体优先选择同时含拉丁与中文字形且为 TrueType（glyf）轮廓的字体（避开 printpdf 嵌入 CFF 字体时丢非 CJK 字形的问题），可用 `MARKREADER_PDF_FONT` 覆盖；`[TOC]` 展开为标题列表；Mermaid 代码块按源码输出。
 - **设置面板**：`app/settings.rs` 在根视图最上层渲染遮罩层（`settings_open` 状态，顶栏齿轮或 `Ctrl+,` 切换），预置主题按钮组 / 字号 / 自动保存 / 同步滚动并即时写入 `config.json`；`config.theme` 保存预置主题 id；顶栏主题选择按钮（`app/chrome.rs` 的 `theme_selector`，基于 gpui-kit `Popover` 下拉）展示当前主题名称并可直接切换，`Ctrl+Shift+T` 在默认浅色 / 深色（GitHub Light ↔ Ayu Dark）之间切换。
 - **自定义主题**：`config::CustomThemeConfig`（十六进制颜色字段）叠加到当前预置主题的 `Palette`；设置面板开启时写入当前配色的模板到 `custom_theme`；`theme::apply_theme_with_palette` 把生效配色同步到 gpui-kit 全局 `Theme`。
 - **应用图标**：`assets/` 下为图标（Zed 风格炭黑底：中性灰垂直多段渐变 + 右上柔光 + 轻微暗角 + 亮度自适应噪点，逐像素对照 Zed 图标标定 + 白色：`][` 括号 + 上下双 V，上白下灰实心；`icon.svg` 矢量源 + 1024 PNG、多尺寸 ICO、ICNS）；顶栏品牌区与欢迎页通过 `gpui::img` 渲染内嵌 PNG；X11 由 `WindowOptions.icon`（128px）设置，Windows 由 `build.rs` + `embed-resource` 嵌入 `icon.ico`（`LoadImageW(hInstance, 1)`），macOS 由 `[package.metadata.bundle]` 指向 `icon.icns`，Linux 桌面入口模板为 `assets/markreader.desktop`。

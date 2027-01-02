@@ -156,6 +156,28 @@ pub const PRESETS: &[ThemePreset] = &[
             success: 0x50fa7b,
         },
     },
+    // RustRover Dark（JetBrains New UI 深色）
+    ThemePreset {
+        id: "rustrover-dark",
+        name: i18n::THEME_RUSTROVER_DARK,
+        element_id: "set-theme-rustrover-dark",
+        dark: true,
+        palette: Palette {
+            bg: 0x1e1f22,
+            sidebar_bg: 0x2b2d30,
+            bar_bg: 0x2b2d30,
+            border: 0x393b40,
+            fg: 0xdfe1e5,
+            muted: 0x868a91,
+            accent: 0x3574f0,
+            accent_hover: 0x548af7,
+            topbar_hover: 0x35383d,
+            selected: 0x2e436e,
+            hover: 0x35383d,
+            danger: 0xf75464,
+            success: 0x5fb865,
+        },
+    },
 ];
 
 /// 按 id 查找预置主题。
@@ -208,6 +230,7 @@ mod tests {
         assert_eq!(default_preset(true).id, "dark");
         assert_eq!(resolve(Some("one-dark"), false).id, "one-dark");
         assert_eq!(resolve(Some("nord"), false).id, "nord");
+        assert_eq!(resolve(Some("rustrover-dark"), false).id, "rustrover-dark");
         assert_eq!(resolve(Some("bogus"), false).id, "light");
         assert_eq!(resolve(Some("bogus"), true).id, "dark");
         assert_eq!(resolve(None, false).id, "light");

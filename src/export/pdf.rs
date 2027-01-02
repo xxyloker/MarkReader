@@ -267,7 +267,6 @@ enum PdfBlock {
     },
     Code {
         text: String,
-        mermaid: bool,
     },
     Table(Vec<Vec<String>>),
     Rule,
@@ -429,12 +428,8 @@ fn markdown_blocks(markdown: &str) -> Vec<PdfBlock> {
                 }
                 TagEnd::BlockQuote(_) => quote_depth = quote_depth.saturating_sub(1),
                 TagEnd::CodeBlock => {
-                    if let Some((info, body)) = code.take() {
-                        let mermaid = info.trim().to_ascii_lowercase().starts_with("mermaid");
-                        blocks.push(PdfBlock::Code {
-                            text: body,
-                            mermaid,
-                        });
+                    if let Some((_, body)) = code.take() {
+                        blocks.push(PdfBlock::Code { text: body });
                     }
                 }
                 TagEnd::List(_) => {
@@ -541,11 +536,6 @@ fn markdown_blocks(markdown: &str) -> Vec<PdfBlock> {
         }
     }
     blocks
-}
-
-fn mermaid_text_lines(source: &str) -> Option<Vec<String>> {
-    use crate::preview::mermaid::{diagram_text_lines, parse_mermaid};
-    diagram_text_lines(&parse_mermaid(source))
 }
 
 // ---------------------------------------------------------------------------
@@ -721,14 +711,7 @@ pub fn export_pdf(title: &str, markdown: &str) -> Result<Vec<u8>, String> {
                 )?;
                 writer.y_pt += 1.5;
             }
-            PdfBlock::Code { text, mermaid } => {
-                if mermaid && let Some(lines) = mermaid_text_lines(&text) {
-                    for line in lines.iter() {
-                        writer.write_wrapped(line, 9.5, 12.0, (0.20, 0.22, 0.26), "", 0.0)?;
-                    }
-                    writer.y_pt += 5.0;
-                    continue;
-                }
+            PdfBlock::Code { text } => {
                 for line in text.trim_end_matches('\n').split('\n') {
                     let content = if line.is_empty() { " " } else { line };
                     writer.write_wrapped(content, CODE_SIZE, 12.0, (0.25, 0.27, 0.30), "", 0.0)?;

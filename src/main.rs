@@ -31,7 +31,9 @@ fn main() {
                 .unwrap_or(preset.palette);
             theme::apply_theme_with_palette(preset.dark, Some(palette), None, cx);
             bind_keys(cx);
-            cx.set_app_identity("MarkReader.MarkReader", i18n::APP_NAME);
+            // Windows 的 AppUserModelID（任务栏分组 / 固定）：与 `Cargo.toml` 的 bundle identifier 一致，
+            // 并与 `assets/install-windows-shortcut.ps1` 写入快捷方式的值相同。
+            cx.set_app_identity("com.xxyloker.markreader", i18n::APP_NAME);
 
             // 恢复上次窗口几何（位置 / 尺寸 / 最大化），首次启动则用默认尺寸居中
             let bounds = match config.window {

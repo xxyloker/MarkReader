@@ -17,8 +17,8 @@ use gpui_kit::component::input::{EditorState, InputEvent};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyWindowHandle, Context, Entity, PathPromptOptions, PromptButton, PromptLevel, SharedString,
-    Subscription, Task, Window, WindowBounds, div, rgb,
+    AnyWindowHandle, Context, Entity, PathPromptOptions, Pixels, PromptButton, PromptLevel,
+    ScrollHandle, SharedString, Subscription, Task, Window, WindowBounds, div, rgb,
 };
 
 use crate::actions::*;
@@ -31,7 +31,7 @@ use crate::i18n;
 use crate::platform;
 use crate::preview;
 use crate::theme::{self, Palette};
-use crate::workspace::{SidebarTab, Workspace};
+use crate::workspace::Workspace;
 
 /// 预览防抖：编辑器停止输入这么久后刷新预览（毫秒）。
 const PREVIEW_DEBOUNCE_MS: u64 = 120;
@@ -43,6 +43,9 @@ const NOTICE_MS: u64 = 3500;
 pub const DEFAULT_FONT_SIZE: f32 = 15.0;
 /// 字号可调范围（px）。
 const FONT_SIZE_RANGE: std::ops::RangeInclusive<f32> = 11.0..=28.0;
+/// 左侧文件栏 / 右侧大纲栏面板的默认宽度与可调范围（px）。
+const DEFAULT_PANEL_WIDTH: f32 = 256.0;
+const PANEL_WIDTH_RANGE: std::ops::RangeInclusive<f32> = 160.0..=520.0;
 /// 监听轮询间隔（毫秒）。
 const WATCH_POLL_MS: u64 = 400;
 /// 外部变更检查防抖（毫秒）。
@@ -105,6 +108,59 @@ impl ViewMode {
     }
 }
 
+/// 预览文档宽度挡位：标准 900 / 宽 1200 / 铺满（不限制最大宽度）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewWidth {
+    Standard,
+    Wide,
+    Full,
+}
+
+impl PreviewWidth {
+    /// 菜单中的展示顺序：900 → 1200 → 铺满。
+    pub const ALL: [Self; 3] = [Self::Standard, Self::Wide, Self::Full];
+
+    pub fn from_config(value: Option<&str>) -> Self {
+        match value {
+            Some("wide") => Self::Wide,
+            Some("full") => Self::Full,
+            _ => Self::Standard,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Wide => "wide",
+            Self::Full => "full",
+        }
+    }
+
+    /// 预览容器的最大宽度（px）；`None` 表示铺满。
+    pub fn max_width(self) -> Option<f32> {
+        match self {
+            Self::Standard => Some(900.),
+            Self::Wide => Some(1200.),
+            Self::Full => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "900",
+            Self::Wide => "1200",
+            Self::Full => i18n::WIDTH_FULL,
+        }
+    }
+}
+
+/// 从配置读取侧栏 / 大纲面板宽度并限制在允许范围内。
+fn panel_width_from_config(value: Option<f32>) -> f32 {
+    value
+        .map(|width| width.clamp(*PANEL_WIDTH_RANGE.start(), *PANEL_WIDTH_RANGE.end()))
+        .unwrap_or(DEFAULT_PANEL_WIDTH)
+}
+
 /// 状态栏上的一次性提示。
 #[derive(Clone, Debug)]
 struct Notice {
@@ -135,8 +191,18 @@ pub struct MarkReaderApp {
     theme_id: &'static str,
     view_mode: ViewMode,
     sidebar_visible: bool,
+    /// 右侧大纲面板是否可见
+    outline_visible: bool,
+    /// 左侧文件栏宽度（拖动分隔条调整）
+    sidebar_width: f32,
+    /// 右侧大纲栏宽度（拖动分隔条调整）
+    outline_width: f32,
+    /// 标签栏的横向滚动位置（标签多了可以滚到最后）
+    tab_scroll: ScrollHandle,
     auto_save: bool,
     sync_scroll: bool,
+    /// 预览文档宽度挡位（`config.json` 的 `preview_width`）
+    preview_width: PreviewWidth,
     font_size: f32,
 
     preview_task: Option<Task<()>>,
@@ -179,8 +245,12 @@ impl MarkReaderApp {
             .map(|theme| theme.resolve(preset.palette));
         let view_mode = ViewMode::from_config(config.view_mode.as_deref());
         let sidebar_visible = config.sidebar.unwrap_or(true);
+        let outline_visible = config.outline.unwrap_or(false);
         let auto_save = config.auto_save.unwrap_or(true);
         let sync_scroll = config.sync_scroll.unwrap_or(true);
+        let preview_width = PreviewWidth::from_config(config.preview_width.as_deref());
+        let sidebar_width = panel_width_from_config(config.sidebar_width);
+        let outline_width = panel_width_from_config(config.outline_width);
         let font_size = config
             .font_size
             .map(|size| size.clamp(*FONT_SIZE_RANGE.start(), *FONT_SIZE_RANGE.end()))
@@ -188,9 +258,6 @@ impl MarkReaderApp {
 
         let mut workspace = Workspace::new();
         workspace.recent = config.recent.clone();
-        if config.outline == Some(true) {
-            workspace.sidebar_tab = SidebarTab::Outline;
-        }
         if let Some(folder) = config.folder.clone()
             && folder.is_dir()
         {
@@ -201,6 +268,9 @@ impl MarkReaderApp {
             .window
             .as_ref()
             .is_some_and(|geometry| geometry.maximized);
+        // 先记住上次激活的文件：下面的 open_path 会调 save_config，把
+        // `config.active_file` 重置为「当前激活」（此时还没有），导致恢复失败
+        let restore_active = config.active_file.clone();
 
         let mut app = Self {
             workspace,
@@ -215,8 +285,13 @@ impl MarkReaderApp {
             theme_id: preset.id,
             view_mode,
             sidebar_visible,
+            outline_visible,
+            sidebar_width,
+            outline_width,
+            tab_scroll: ScrollHandle::new(),
             auto_save,
             sync_scroll,
+            preview_width,
             font_size,
             preview_task: None,
             save_task: None,
@@ -245,11 +320,9 @@ impl MarkReaderApp {
                 app.open_path(path, false, window, cx);
             }
         }
-        if let Some(active) = app
-            .config
-            .active_file
-            .clone()
-            .and_then(|path| app.workspace.index_of_path(&fs::normalize_path(&path)))
+        if let Some(active) = restore_active
+            .as_deref()
+            .and_then(|path| app.workspace.index_of_path(&fs::normalize_path(path)))
         {
             app.activate_index(active, window, cx);
         }
@@ -321,6 +394,8 @@ impl MarkReaderApp {
             return;
         }
         self.workspace.active = Some(index);
+        // 只在切换激活标签时滚动，避免 render 里每帧都拉回当前标签、手动滚不动
+        self.tab_scroll.scroll_to_item(index);
         let id = self.workspace.docs[index].id;
         let text = self.workspace.docs[index].text().to_string();
         self.refresh_preview_for(id, &text, cx);
@@ -379,7 +454,6 @@ impl MarkReaderApp {
         self.workspace.add_document(Document::untitled(id, title));
         let index = self.workspace.docs.len() - 1;
         self.attach_entities(id, "", window, cx);
-        self.workspace.sidebar_tab = SidebarTab::Files;
         self.activate_index(index, window, cx);
     }
 
@@ -421,6 +495,18 @@ impl MarkReaderApp {
             });
         })
         .detach();
+    }
+
+    /// 标签栏的 ← / →：按标签顺序切到前一个 / 后一个。
+    fn step_tab(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(active) = self.workspace.active_index() else {
+            return;
+        };
+        let next = active as i32 + delta;
+        if next < 0 || next as usize >= self.workspace.docs.len() {
+            return;
+        }
+        self.activate_index(next as usize, window, cx);
     }
 
     /// 立即关闭标签页（不询问），清理实体与订阅并聚焦相邻标签。
@@ -917,22 +1003,9 @@ impl MarkReaderApp {
         cx.notify();
     }
 
-    /// 切换大纲：侧栏已显示大纲时隐藏侧栏，否则显示侧栏并切到「大纲」页。
+    /// 切换右侧大纲面板。
     fn toggle_outline(&mut self, cx: &mut Context<Self>) {
-        let showing_outline =
-            self.sidebar_visible && self.workspace.sidebar_tab == SidebarTab::Outline;
-        if showing_outline {
-            self.sidebar_visible = false;
-        } else {
-            self.sidebar_visible = true;
-            self.workspace.sidebar_tab = SidebarTab::Outline;
-        }
-        self.save_config(cx);
-        cx.notify();
-    }
-
-    fn set_sidebar_tab(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
-        self.workspace.sidebar_tab = tab;
+        self.outline_visible = !self.outline_visible;
         self.save_config(cx);
         cx.notify();
     }
@@ -953,6 +1026,29 @@ impl MarkReaderApp {
         }
         self.save_config(cx);
         cx.notify();
+    }
+
+    fn set_preview_width(&mut self, width: PreviewWidth, cx: &mut Context<Self>) {
+        self.preview_width = width;
+        self.save_config(cx);
+        cx.notify();
+    }
+
+    /// 拖动分隔条结束后同步面板宽度并写入配置。
+    fn on_panels_resized(&mut self, sizes: &[Pixels], resizing: bool, cx: &mut Context<Self>) {
+        if self.sidebar_visible
+            && let Some(width) = sizes.first()
+        {
+            self.sidebar_width = panel_width_from_config(Some(f32::from(*width)));
+        }
+        if self.outline_visible
+            && let Some(width) = sizes.get(2)
+        {
+            self.outline_width = panel_width_from_config(Some(f32::from(*width)));
+        }
+        if !resizing {
+            self.save_config(cx);
+        }
     }
 
     fn set_font_size(&mut self, size: f32, cx: &mut Context<Self>) {
@@ -996,11 +1092,12 @@ impl MarkReaderApp {
             active_file: self.workspace.active_doc().and_then(|doc| doc.path.clone()),
             view_mode: Some(self.view_mode.as_str().to_string()),
             sidebar: Some(self.sidebar_visible),
-            outline: Some(
-                self.sidebar_visible && self.workspace.sidebar_tab == SidebarTab::Outline,
-            ),
+            outline: Some(self.outline_visible),
+            sidebar_width: Some(self.sidebar_width),
+            outline_width: Some(self.outline_width),
             auto_save: Some(self.auto_save),
             sync_scroll: Some(self.sync_scroll),
+            preview_width: Some(self.preview_width.as_str().to_string()),
             font_size: Some(self.font_size),
             custom_theme: self.config.custom_theme.clone(),
             keybindings: self.config.keybindings.clone(),
@@ -1710,4 +1807,46 @@ impl Render for MarkReaderApp {
 /// 对通用 `Path`/`PathBuf` 的显示辅助（供渲染模块使用）。
 pub(crate) fn display_path(path: &Path) -> String {
     path.display().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_width_parses_config_and_lists_options() {
+        assert_eq!(PreviewWidth::from_config(None), PreviewWidth::Standard);
+        assert_eq!(
+            PreviewWidth::from_config(Some("bogus")),
+            PreviewWidth::Standard
+        );
+        assert_eq!(PreviewWidth::from_config(Some("wide")), PreviewWidth::Wide);
+        assert_eq!(PreviewWidth::from_config(Some("full")), PreviewWidth::Full);
+        assert_eq!(PreviewWidth::Standard.as_str(), "standard");
+        assert_eq!(PreviewWidth::Standard.max_width(), Some(900.));
+        assert_eq!(PreviewWidth::Wide.max_width(), Some(1200.));
+        assert_eq!(PreviewWidth::Full.max_width(), None);
+        assert_eq!(
+            PreviewWidth::ALL,
+            [
+                PreviewWidth::Standard,
+                PreviewWidth::Wide,
+                PreviewWidth::Full
+            ]
+        );
+    }
+
+    #[test]
+    fn panel_width_is_clamped_to_range() {
+        assert_eq!(panel_width_from_config(None), DEFAULT_PANEL_WIDTH);
+        assert_eq!(panel_width_from_config(Some(300.0)), 300.0);
+        assert_eq!(
+            panel_width_from_config(Some(10.0)),
+            *PANEL_WIDTH_RANGE.start()
+        );
+        assert_eq!(
+            panel_width_from_config(Some(9999.0)),
+            *PANEL_WIDTH_RANGE.end()
+        );
+    }
 }

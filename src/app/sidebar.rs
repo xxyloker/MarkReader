@@ -13,10 +13,10 @@ use gpui_kit::{
 };
 
 use super::MarkReaderApp;
-use super::chrome::{icon_button, text_button};
+use super::chrome::icon_button;
 use crate::i18n;
 use crate::theme::Palette;
-use crate::workspace::{FileEntry, SidebarTab};
+use crate::workspace::FileEntry;
 
 impl MarkReaderApp {
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -35,27 +35,10 @@ impl MarkReaderApp {
             .border_color(rgb(pal.border))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(text_button(
-                        &pal,
-                        "sidebar-tab-files",
-                        i18n::SIDEBAR_FILES,
-                        self.workspace.sidebar_tab == SidebarTab::Files,
-                        cx.listener(|this, _event, _window, cx| {
-                            this.set_sidebar_tab(SidebarTab::Files, cx);
-                        }),
-                    ))
-                    .child(text_button(
-                        &pal,
-                        "sidebar-tab-outline",
-                        i18n::SIDEBAR_OUTLINE,
-                        self.workspace.sidebar_tab == SidebarTab::Outline,
-                        cx.listener(|this, _event, _window, cx| {
-                            this.set_sidebar_tab(SidebarTab::Outline, cx);
-                        }),
-                    )),
+                    .px_1()
+                    .text_xs()
+                    .text_color(rgb(pal.muted))
+                    .child(i18n::SIDEBAR_FILES),
             )
             .child(
                 div()
@@ -85,36 +68,11 @@ impl MarkReaderApp {
                     )),
             );
 
-        let footer = match (&self.workspace.folder, self.workspace.sidebar_tab) {
-            (Some(folder), SidebarTab::Files) => {
-                let name = crate::fs::file_name(folder);
-                Some(
-                    div()
-                        .flex_shrink_0()
-                        .px_3()
-                        .py_1p5()
-                        .border_t_1()
-                        .border_color(rgb(pal.border))
-                        .text_xs()
-                        .text_color(rgb(pal.muted))
-                        .truncate()
-                        .child(name)
-                        .into_any_element(),
-                )
-            }
-            _ => None,
-        };
-
-        let content: AnyElement = match self.workspace.sidebar_tab {
-            SidebarTab::Files => self.render_files_panel(&pal, active_path.as_deref(), cx),
-            SidebarTab::Outline => self.render_outline_panel(&pal, cx),
-        };
+        let content = self.render_files_panel(&pal, active_path.as_deref(), cx);
 
         div()
             .id("sidebar")
-            .w(px(256.))
-            .h_full()
-            .flex_shrink_0()
+            .size_full()
             .flex()
             .flex_col()
             .bg(rgb(pal.sidebar_bg))
@@ -133,7 +91,50 @@ impl MarkReaderApp {
                     .py_1()
                     .child(content),
             )
-            .children(footer)
+            .into_any_element()
+    }
+
+    /// 右侧大纲面板（独立于左侧文件树，可单独开关）。
+    pub(super) fn render_outline_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let pal = self.palette();
+        div()
+            .id("outline-panel")
+            .test_support()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(pal.sidebar_bg))
+            .border_l_1()
+            .border_color(rgb(pal.border))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(36.))
+                    .px_2()
+                    .flex_shrink_0()
+                    .border_b_1()
+                    .border_color(rgb(pal.border))
+                    .child(
+                        div()
+                            .px_1()
+                            .text_xs()
+                            .text_color(rgb(pal.muted))
+                            .child(i18n::SIDEBAR_OUTLINE),
+                    ),
+            )
+            .child(
+                div()
+                    .id("outline-scroll")
+                    .flex_1()
+                    .min_h(px(0.))
+                    .w_full()
+                    .overflow_y_scrollbar()
+                    .flex()
+                    .flex_col()
+                    .py_1()
+                    .child(self.render_outline_panel(&pal, cx)),
+            )
             .into_any_element()
     }
 
