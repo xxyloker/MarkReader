@@ -134,6 +134,12 @@ pub struct Config {
     /// 大纲面板是否可见
     #[serde(default)]
     pub outline: Option<bool>,
+    /// 左侧文件栏宽度（px）
+    #[serde(default)]
+    pub sidebar_width: Option<f32>,
+    /// 右侧大纲栏宽度（px）
+    #[serde(default)]
+    pub outline_width: Option<f32>,
     /// 自动保存
     #[serde(default)]
     pub auto_save: Option<bool>,
@@ -143,6 +149,9 @@ pub struct Config {
     /// 编辑区 ↔ 预览区同步滚动
     #[serde(default)]
     pub sync_scroll: Option<bool>,
+    /// 预览文档宽度挡位："standard"（900）| "wide"（1200）| "full"（铺满）
+    #[serde(default)]
+    pub preview_width: Option<String>,
     /// 自定义主题颜色（config.json 内联配置，可选）
     #[serde(default)]
     pub custom_theme: Option<CustomThemeConfig>,
@@ -370,5 +379,16 @@ mod tests {
             Some("ctrl-shift-s")
         );
         assert!(parsed.custom_theme.is_some());
+    }
+
+    #[test]
+    fn preview_width_is_persisted() {
+        let config = Config {
+            preview_width: Some("wide".into()),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&config).unwrap();
+        let parsed: Config = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.preview_width.as_deref(), Some("wide"));
     }
 }

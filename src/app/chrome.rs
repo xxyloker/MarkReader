@@ -10,11 +10,10 @@ use gpui_kit::{
     MouseButton, SharedString, TestSupportExt as _, Window, div, img, px, rgb,
 };
 
-use super::{MarkReaderApp, ViewMode};
+use super::{MarkReaderApp, PreviewWidth, ViewMode};
 use crate::i18n;
 use crate::platform;
 use crate::theme::{self, Palette};
-use crate::workspace::SidebarTab;
 
 /// 顶栏 / 侧栏通用的小图标按钮。
 pub(super) fn icon_button(
@@ -127,9 +126,9 @@ fn app_icon(size: f32) -> AnyElement {
 }
 
 /// 让自定义顶栏按钮作为 `Popover` 触发器（`Popover::trigger` 要求 `Selectable`）。
-struct ThemeTrigger(AnyElement, bool);
+struct PopoverTrigger(AnyElement, bool);
 
-impl Selectable for ThemeTrigger {
+impl Selectable for PopoverTrigger {
     fn selected(mut self, selected: bool) -> Self {
         self.1 = selected;
         self
@@ -140,7 +139,7 @@ impl Selectable for ThemeTrigger {
     }
 }
 
-impl IntoElement for ThemeTrigger {
+impl IntoElement for PopoverTrigger {
     type Element = AnyElement;
 
     fn into_element(self) -> Self::Element {
@@ -154,7 +153,7 @@ impl MarkReaderApp {
         let pal = *pal;
         let current = theme::resolve(Some(self.theme_id), self.dark);
         let trigger_hover = rgb(pal.topbar_hover);
-        let trigger = ThemeTrigger(
+        let trigger = PopoverTrigger(
             div()
                 .id("btn-theme")
                 .test_support()
@@ -225,6 +224,80 @@ impl MarkReaderApp {
             .into_any_element()
     }
 
+    /// 状态栏预览宽度选择按钮（仅预览模式显示）：展示当前挡位，点击展开三档菜单。
+    fn preview_width_selector(&self, pal: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let pal = *pal;
+        let current = self.preview_width;
+        let trigger_label = format!("{}：{}", i18n::STATUS_PREVIEW_WIDTH, current.label());
+        let trigger = PopoverTrigger(
+            div()
+                .id("btn-preview-width")
+                .test_support()
+                .flex()
+                .items_center()
+                .gap_1()
+                .cursor_pointer()
+                .aria_label(trigger_label.clone())
+                .hover(move |style| style.text_color(rgb(pal.fg)))
+                .child(trigger_label)
+                .child(Icon::new(IconName::ChevronUp).xsmall())
+                .into_any_element(),
+            false,
+        );
+
+        let app = cx.entity().downgrade();
+        Popover::new("preview-width-picker")
+            .anchor(Anchor::BottomRight)
+            .trigger(trigger)
+            .p_1()
+            .content(move |_state, _window, cx| {
+                let app = app.clone();
+                let popover = cx.entity().downgrade();
+                div()
+                    .id("preview-width-options")
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .min_w(px(140.))
+                    .children(PreviewWidth::ALL.iter().map(move |width| {
+                        let width = *width;
+                        let active = width == current;
+                        let app = app.clone();
+                        let popover = popover.clone();
+                        let item_hover = rgb(pal.topbar_hover);
+                        div()
+                            .id(SharedString::from(format!(
+                                "preview-width-option-{}",
+                                width.as_str()
+                            )))
+                            .test_support()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(if active { rgb(pal.accent) } else { rgb(pal.fg) })
+                            .when(active, |this| this.bg(rgb(pal.selected)))
+                            .hover(move |style| style.bg(item_hover))
+                            .on_click(move |_event, window, cx| {
+                                let _ = app.update(cx, |this, cx| {
+                                    this.set_preview_width(width, cx);
+                                });
+                                let _ = popover.update(cx, |state, cx| state.dismiss(window, cx));
+                            })
+                            .child(width.label())
+                            .when(active, |this| {
+                                this.child(Icon::new(IconName::Check).xsmall())
+                            })
+                    }))
+            })
+            .into_any_element()
+    }
+
     /// 顶部标题栏：品牌、文件操作、文档标题、视图切换、主题与窗口控制。
     pub(super) fn render_topbar(&self, maximized: bool, cx: &mut Context<Self>) -> AnyElement {
         let pal = self.palette();
@@ -284,8 +357,7 @@ impl MarkReaderApp {
         })
         .collect::<Vec<_>>();
 
-        let outline_active =
-            self.sidebar_visible && self.workspace.sidebar_tab == SidebarTab::Outline;
+        let outline_active = self.outline_visible;
         let app = cx.entity().downgrade();
         let on_close = move |window: &mut Window, cx: &mut App| {
             let _ = app.update(cx, |app, cx| app.request_close(window, cx));
@@ -388,17 +460,8 @@ impl MarkReaderApp {
                 "btn-sidebar",
                 IconName::PanelLeft,
                 i18n::TOOLTIP_SIDEBAR,
-                self.sidebar_visible && self.workspace.sidebar_tab == SidebarTab::Files,
-                cx.listener(|this, _event, _window, cx| {
-                    if this.sidebar_visible && this.workspace.sidebar_tab == SidebarTab::Files {
-                        this.toggle_sidebar(cx);
-                    } else if this.sidebar_visible {
-                        this.set_sidebar_tab(SidebarTab::Files, cx);
-                    } else {
-                        this.sidebar_visible = true;
-                        this.set_sidebar_tab(SidebarTab::Files, cx);
-                    }
-                }),
+                self.sidebar_visible,
+                cx.listener(|this, _event, _window, cx| this.toggle_sidebar(cx)),
             ))
             .child(icon_button(
                 &pal,
@@ -557,6 +620,9 @@ impl MarkReaderApp {
                     }))
                     .child(sync_scroll_label),
             )
+            .when(self.view_mode == ViewMode::Preview, |this| {
+                this.child(self.preview_width_selector(&pal, cx))
+            })
             .child(
                 div()
                     .flex_shrink_0()

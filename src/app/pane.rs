@@ -7,11 +7,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Editor, EditorState};
+use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardEntry, ClipboardItem, Context, Entity, IntoElement, MouseButton,
-    SharedString, TestSupportExt as _, Window, div, px, relative, rgb,
+    AnyElement, App, ClickEvent, ClipboardEntry, ClipboardItem, Context, Entity, IntoElement,
+    MouseButton, SharedString, TestSupportExt as _, Window, div, px, relative, rgb,
 };
 
 use super::chrome::icon_button;
@@ -20,6 +21,7 @@ use crate::fs;
 use crate::i18n;
 use crate::parse::Heading;
 use crate::preview;
+use crate::theme::Palette;
 
 impl MarkReaderApp {
     pub(super) fn render_body(
@@ -27,11 +29,51 @@ impl MarkReaderApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut body = div().id("body").flex_1().min_h(px(0.)).w_full().flex();
-        if self.sidebar_visible {
-            body = body.child(self.render_sidebar(cx));
-        }
-        body.child(self.render_main(cx)).into_any_element()
+        let sidebar_visible = self.sidebar_visible;
+        let outline_visible = self.outline_visible;
+        let width_min = px(*super::PANEL_WIDTH_RANGE.start());
+        let width_max = px(*super::PANEL_WIDTH_RANGE.end());
+        // 侧栏与大纲作为固定面板（宽为上次宽度），中间主区域占据剩余空间。
+        let sidebar_panel = resizable_panel()
+            .size(px(self.sidebar_width))
+            .size_range(width_min..width_max)
+            .fixed()
+            .visible(sidebar_visible)
+            .when(sidebar_visible, |panel| {
+                panel.child(self.render_sidebar(cx))
+            });
+        let outline_panel = resizable_panel()
+            .size(px(self.outline_width))
+            .size_range(width_min..width_max)
+            .fixed()
+            .visible(outline_visible)
+            .when(outline_visible, |panel| {
+                panel.child(self.render_outline_sidebar(cx))
+            });
+        let main_panel = resizable_panel().child(self.render_main(cx));
+        let app = cx.entity().downgrade();
+        div()
+            .id("body")
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .flex()
+            .child(
+                h_resizable("body-resizable")
+                    .on_resize(move |state, _window, cx| {
+                        let (sizes, resizing) = {
+                            let state = state.read(cx);
+                            (state.sizes().clone(), state.is_resizing())
+                        };
+                        let _ = app.update(cx, |this, cx| {
+                            this.on_panels_resized(&sizes, resizing, cx);
+                        });
+                    })
+                    .child(sidebar_panel)
+                    .child(main_panel)
+                    .child(outline_panel),
+            )
+            .into_any_element()
     }
 
     fn render_main(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -74,18 +116,14 @@ impl MarkReaderApp {
                 .flex()
                 .items_center()
                 .gap_1()
-                .h(px(32.))
+                .h(px(36.))
                 .px_3()
                 .flex_shrink_0()
                 .cursor_pointer()
                 .text_sm()
                 .text_color(rgb(if active { pal.fg } else { pal.muted }))
                 .aria_label(tab_label)
-                .when(active, |this| {
-                    this.bg(rgb(pal.bg))
-                        .border_t_2()
-                        .border_color(rgb(pal.accent))
-                })
+                .when(active, |this| this.bg(rgb(pal.bg)))
                 .when(!active, |this| this.hover(move |style| style.bg(hover_bg)))
                 .on_mouse_down(MouseButton::Left, |_event, window, cx| {
                     window.prevent_default();
@@ -135,18 +173,78 @@ impl MarkReaderApp {
             tabs.push(tab);
         }
 
+        // ← / → 按标签顺序切相邻标签：第一个时 ← 置灰，最后一个时 → 置灰
+        let active_index = self.workspace.active_index();
+        let back_enabled = active_index.is_some_and(|index| index > 0);
+        let forward_enabled =
+            active_index.is_some_and(|index| index + 1 < self.workspace.docs.len());
+
         div()
             .id("tabs-bar")
+            .relative()
             .w_full()
-            .h(px(32.))
+            // 36px 与侧栏 / 大纲面板的 header 等高，三条底部横线才对得上
+            .h(px(36.))
             .flex_shrink_0()
             .flex()
             .items_center()
             .bg(rgb(pal.bar_bg))
-            .border_b_1()
-            .border_color(rgb(pal.border))
-            .overflow_hidden()
-            .children(tabs)
+            // 底部分隔线用绝对定位的底层元素画（而非 border_b），
+            // 这样激活标签的底色才能盖住它、和下方编辑区连成一体
+            .child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .w_full()
+                    .h(px(1.))
+                    .bg(rgb(pal.border)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_0p5()
+                    .px_1()
+                    .flex_shrink_0()
+                    .child(tab_nav_button(
+                        &pal,
+                        "btn-tab-back",
+                        IconName::ArrowLeft,
+                        "上一个标签",
+                        back_enabled,
+                        cx.listener(|this, _event, window, cx| {
+                            this.step_tab(-1, window, cx);
+                        }),
+                    ))
+                    .child(tab_nav_button(
+                        &pal,
+                        "btn-tab-forward",
+                        IconName::ArrowRight,
+                        "下一个标签",
+                        forward_enabled,
+                        cx.listener(|this, _event, window, cx| {
+                            this.step_tab(1, window, cx);
+                        }),
+                    )),
+            )
+            .child(
+                // 标签多了可以横向滚动（只有 x 可滚动时滚轮也会映射成横向），
+                // 「+」固定在外面，始终可见
+                div()
+                    .id("tabs-scroll")
+                    .test_support()
+                    .flex_1()
+                    .min_w(px(0.))
+                    // 显式 36px：跳过 tabs-bar 的 1px 分隔线，
+                    // 让激活标签的底色一直铺到底部
+                    .h(px(36.))
+                    .flex()
+                    .items_center()
+                    .overflow_x_scroll()
+                    .track_scroll(&self.tab_scroll)
+                    .children(tabs),
+            )
             .child(icon_button(
                 &pal,
                 "btn-tab-new",
@@ -352,22 +450,25 @@ impl MarkReaderApp {
             on_task_toggle: Some(on_task_toggle),
         };
 
-        // 预览使用 TextView 自带的虚拟滚动（按块），外层只负责居中限制宽度。
+        // 预览使用 TextView 自带的虚拟滚动（按块），外层只负责居中并按挡位限制宽度。
+        let container = div().h_full().w_full().child(
+            preview::view(preview_state, base_dir, headings, &hooks)
+                .h_full()
+                .px_6()
+                .py_6()
+                .text_size(px(self.font_size + 1.)),
+        );
+        let container = match self.preview_width.max_width() {
+            Some(width) => container.max_w(px(width)),
+            None => container,
+        };
         div()
             .flex_1()
             .min_w(px(0.))
             .h_full()
             .flex()
             .justify_center()
-            .child(
-                div().h_full().w_full().max_w(px(900.)).child(
-                    preview::view(preview_state, base_dir, headings, &hooks)
-                        .h_full()
-                        .px_6()
-                        .py_6()
-                        .text_size(px(self.font_size + 1.)),
-                ),
-            )
+            .child(container)
             .into_any_element()
     }
 }
@@ -400,4 +501,41 @@ fn collect_clipboard_images(item: &ClipboardItem) -> Vec<fs::images::ImagePayloa
         }
     }
     payloads
+}
+
+/// 标签栏的 ← / → 导航按钮：历史到头时变灰且不响应点击。
+fn tab_nav_button(
+    pal: &Palette,
+    id: &'static str,
+    icon: IconName,
+    label: &'static str,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let hover_bg = rgb(pal.hover);
+    div()
+        .id(id)
+        .test_support()
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(24.))
+        .h(px(24.))
+        .rounded_md()
+        .text_color(rgb(if enabled { pal.muted } else { pal.border }))
+        .aria_label(label)
+        .when(enabled, |this| {
+            this.cursor_pointer()
+                .hover(move |style| style.bg(hover_bg))
+                .on_mouse_down(MouseButton::Left, |_event, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+                .on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    on_click(event, window, cx);
+                })
+        })
+        .child(Icon::new(icon).xsmall())
+        .into_any_element()
 }

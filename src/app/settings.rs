@@ -5,7 +5,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, FontWeight, IntoElement, MouseButton, SharedString, TestSupportExt as _,
-    div, px, rgb, rgba,
+    div, px, relative, rgb, rgba,
 };
 
 use super::MarkReaderApp;
@@ -105,7 +105,7 @@ impl MarkReaderApp {
             .test_support()
             .w(px(600.))
             .max_w(px(720.))
-            .max_h(px(640.))
+            .max_h(relative(0.9))
             .flex()
             .flex_col()
             .bg(rgb(pal.bg))
@@ -125,6 +125,7 @@ impl MarkReaderApp {
             .id("settings-backdrop")
             .absolute()
             .inset_0()
+            .occlude()
             .flex()
             .items_center()
             .justify_center()

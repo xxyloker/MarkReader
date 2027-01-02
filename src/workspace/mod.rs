@@ -8,13 +8,6 @@ use std::path::{Path, PathBuf};
 
 pub use tree::FileEntry;
 
-/// 侧栏当前显示的内容。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SidebarTab {
-    Files,
-    Outline,
-}
-
 /// 会话数据：打开的文档、当前激活文档、工作区文件夹与文件树、最近文件。
 pub struct Workspace {
     pub docs: Vec<Document>,
@@ -22,7 +15,6 @@ pub struct Workspace {
     pub folder: Option<PathBuf>,
     pub tree: Vec<FileEntry>,
     pub recent: Vec<PathBuf>,
-    pub sidebar_tab: SidebarTab,
     next_id: u64,
 }
 
@@ -40,7 +32,6 @@ impl Workspace {
             folder: None,
             tree: Vec::new(),
             recent: Vec::new(),
-            sidebar_tab: SidebarTab::Files,
             next_id: 1,
         }
     }

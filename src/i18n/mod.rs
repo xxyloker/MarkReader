@@ -31,6 +31,8 @@ pub const STATUS_SAVED: &str = "已保存";
 pub const STATUS_UNSAVED: &str = "未保存";
 pub const STATUS_AUTO_SAVE: &str = "自动保存";
 pub const STATUS_SYNC_SCROLL: &str = "同步滚动";
+pub const STATUS_PREVIEW_WIDTH: &str = "预览宽度";
+pub const WIDTH_FULL: &str = "铺满";
 pub const STATUS_DAYS_OFF: &str = "关";
 pub const STATUS_DAYS_ON: &str = "开";
 
@@ -70,6 +72,7 @@ pub const THEME_AYU_DARK: &str = "Ayu Dark";
 pub const THEME_ONE_DARK: &str = "One Dark";
 pub const THEME_NORD: &str = "Nord";
 pub const THEME_DRACULA: &str = "Dracula";
+pub const THEME_RUSTROVER_DARK: &str = "RustRover Dark";
 pub const SETTINGS_FONT_SIZE: &str = "字号";
 pub const SETTINGS_BEHAVIOR: &str = "行为";
 pub const SETTINGS_AUTO_SAVE: &str = "自动保存";
