@@ -1,12 +1,14 @@
 //! PDF 导出：把 Markdown 排版为 A4 PDF（纯 Rust，无需外部排版工具）。
 //!
 //! 使用 `pulldown-cmark` 提取块结构，`ttf-parser` 度量字形宽度做换行，
-//! `printpdf` 生成 PDF；优先选用系统中的中文字体以正确显示中文。
+//! `printpdf`（`text_layout` 特性做字体子集化）生成 PDF；优先选用系统中的中文字体以正确显示中文。
 
-use std::io::Cursor;
 use std::path::PathBuf;
 
-use printpdf::{Color, IndirectFontRef, Line, Mm, PdfDocument, PdfLayerReference, Point, Rgb};
+use printpdf::{
+    Color, Line, LinePoint, Mm, Op, ParsedFont, PdfDocument, PdfFontHandle, PdfPage,
+    PdfSaveOptions, Point, Pt, Rgb, TextItem,
+};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use ttf_parser::Face;
 
@@ -79,7 +81,7 @@ const FONT_CANDIDATES: &[&str] = &[
 /// 查找可用字体：可用环境变量 `MARKREADER_PDF_FONT` 指定字体文件。
 ///
 /// 优先选择 TrueType（glyf 表）且同时包含拉丁字母与中文字形的字体：
-/// printpdf 嵌入 CFF 轮廓的 OpenType 字体时会丢失非 CJK 字形，需避开。
+/// CFF 轮廓的 OpenType 字体在子集化时历史上出过字形缺失问题，需避开。
 fn find_font() -> Result<(Vec<u8>, String), String> {
     if let Some(path) = std::env::var_os("MARKREADER_PDF_FONT") {
         let path = PathBuf::from(path);
@@ -542,18 +544,34 @@ fn markdown_blocks(markdown: &str) -> Vec<PdfBlock> {
 // PDF 输出
 // ---------------------------------------------------------------------------
 
+fn rgb_color(color: (f32, f32, f32)) -> Color {
+    Color::Rgb(Rgb {
+        r: color.0,
+        g: color.1,
+        b: color.2,
+        icc_profile: None,
+    })
+}
+
 struct PageWriter<'a> {
-    doc: printpdf::PdfDocumentReference,
-    layer: PdfLayerReference,
-    font: IndirectFontRef,
+    doc: PdfDocument,
+    font: PdfFontHandle,
     face: Face<'a>,
+    pages: Vec<PdfPage>,
+    ops: Vec<Op>,
     y_pt: f32,
 }
 
 impl<'a> PageWriter<'a> {
+    /// 把当前页累积的操作写入 `pages`。
+    fn flush_page(&mut self) {
+        let ops = std::mem::take(&mut self.ops);
+        self.pages
+            .push(PdfPage::new(Mm(PAGE_W_MM), Mm(PAGE_H_MM), ops));
+    }
+
     fn new_page(&mut self) -> Result<(), String> {
-        let (page, layer_index) = self.doc.add_page(Mm(PAGE_W_MM), Mm(PAGE_H_MM), "Page");
-        self.layer = self.doc.get_page(page).get_layer(layer_index);
+        self.flush_page();
         self.y_pt = top_pt();
         Ok(())
     }
@@ -578,10 +596,23 @@ impl<'a> PageWriter<'a> {
         let baseline_pt = self.y_pt + size * 1.08;
         let y_mm = (page_height_pt() - baseline_pt) / PT_PER_MM;
         let x_mm = (left_pt() + indent_pt) / PT_PER_MM;
-        self.layer
-            .set_fill_color(Color::Rgb(Rgb::new(color.0, color.1, color.2, None)));
-        self.layer
-            .use_text(text.to_string(), size, Mm(x_mm), Mm(y_mm), &self.font);
+        self.ops.extend([
+            Op::StartTextSection,
+            Op::SetTextCursor {
+                pos: Point::new(Mm(x_mm), Mm(y_mm)),
+            },
+            Op::SetFont {
+                font: self.font.clone(),
+                size: Pt(size),
+            },
+            Op::SetFillColor {
+                col: rgb_color(color),
+            },
+            Op::ShowText {
+                items: vec![TextItem::Text(text.to_string())],
+            },
+            Op::EndTextSection,
+        ]);
         self.y_pt += line_height;
         Ok(())
     }
@@ -615,21 +646,46 @@ impl<'a> PageWriter<'a> {
         Ok(())
     }
 
+    /// 在当前页画一条两点水平线。
+    fn add_stroke(
+        &mut self,
+        x1_mm: f32,
+        x2_mm: f32,
+        y_mm: f32,
+        thickness_pt: f32,
+        color: (f32, f32, f32),
+    ) {
+        self.ops.extend([
+            Op::SetOutlineColor {
+                col: rgb_color(color),
+            },
+            Op::SetOutlineThickness {
+                pt: Pt(thickness_pt),
+            },
+            Op::DrawLine {
+                line: Line {
+                    points: vec![
+                        LinePoint {
+                            p: Point::new(Mm(x1_mm), Mm(y_mm)),
+                            bezier: false,
+                        },
+                        LinePoint {
+                            p: Point::new(Mm(x2_mm), Mm(y_mm)),
+                            bezier: false,
+                        },
+                    ],
+                    is_closed: false,
+                },
+            },
+        ]);
+    }
+
     fn add_rule(&mut self) -> Result<(), String> {
         self.ensure_space(12.0)?;
         let y = (page_height_pt() - self.y_pt) / PT_PER_MM;
         let x1 = left_pt() / PT_PER_MM;
         let x2 = (left_pt() + content_width_pt()) / PT_PER_MM;
-        self.layer
-            .set_outline_color(Color::Rgb(Rgb::new(0.75, 0.77, 0.8, None)));
-        self.layer.set_outline_thickness(0.6);
-        self.layer.add_line(Line {
-            points: vec![
-                (Point::new(Mm(x1), Mm(y)), false),
-                (Point::new(Mm(x2), Mm(y)), false),
-            ],
-            is_closed: false,
-        });
+        self.add_stroke(x1, x2, y, 0.6, (0.75, 0.77, 0.8));
         self.y_pt += 12.0;
         Ok(())
     }
@@ -646,17 +702,16 @@ pub fn export_pdf(title: &str, markdown: &str) -> Result<Vec<u8>, String> {
     } else {
         title
     };
-    let (doc, first_page, first_layer) =
-        PdfDocument::new(doc_title, Mm(PAGE_W_MM), Mm(PAGE_H_MM), "Page");
-    let font = doc
-        .add_external_font_with_subsetting(Cursor::new(font_bytes.clone()), true)
-        .map_err(|err| format!("无法加载 PDF 字体：{err}"))?;
-    let layer = doc.get_page(first_page).get_layer(first_layer);
+    let parsed_font = ParsedFont::from_bytes(&font_bytes, 0, &mut Vec::new())
+        .ok_or_else(|| "无法加载 PDF 字体".to_string())?;
+    let mut doc = PdfDocument::new(doc_title);
+    let font = PdfFontHandle::External(doc.add_font(&parsed_font));
     let mut writer = PageWriter {
         doc,
-        layer,
         font,
         face,
+        pages: Vec::new(),
+        ops: Vec::new(),
         y_pt: top_pt(),
     };
 
@@ -737,17 +792,7 @@ pub fn export_pdf(title: &str, markdown: &str) -> Result<Vec<u8>, String> {
                         let y = (page_height_pt() - writer.y_pt - 1.0) / PT_PER_MM;
                         let x1 = (left_pt() + 8.0) / PT_PER_MM;
                         let x2 = (left_pt() + content_width_pt()) / PT_PER_MM;
-                        writer
-                            .layer
-                            .set_outline_color(Color::Rgb(Rgb::new(0.8, 0.82, 0.85, None)));
-                        writer.layer.set_outline_thickness(0.5);
-                        writer.layer.add_line(Line {
-                            points: vec![
-                                (Point::new(Mm(x1), Mm(y)), false),
-                                (Point::new(Mm(x2), Mm(y)), false),
-                            ],
-                            is_closed: false,
-                        });
+                        writer.add_stroke(x1, x2, y, 0.5, (0.8, 0.82, 0.85));
                     }
                 }
                 writer.y_pt += 5.0;
@@ -781,10 +826,14 @@ pub fn export_pdf(title: &str, markdown: &str) -> Result<Vec<u8>, String> {
         }
     }
 
-    writer
+    writer.flush_page();
+    let mut warnings = Vec::new();
+    let bytes = writer
         .doc
-        .save_to_bytes()
-        .map_err(|err| format!("无法生成 PDF：{err}"))
+        .with_pages(writer.pages)
+        .save(&PdfSaveOptions::default(), &mut warnings);
+    let _ = warnings;
+    Ok(bytes)
 }
 
 /// 导出文件名：把当前文件名（或标题）的扩展名替换为 `.pdf`。
