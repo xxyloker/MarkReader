@@ -55,3 +55,72 @@ jobs:
           files: target/installer/MarkReader-Setup-*.exe
           fail_on_unmatched_files: true
           generate_release_notes: true
+
+  linux-package:
+    name: linux-package
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libx11-dev \
+            libx11-xcb-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxrandr-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxcb-xkb-dev \
+            libxcb-keysyms1-dev \
+            libxcb-icccm4-dev \
+            libxcb-image0-dev \
+            libxcb-randr0-dev \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libdbus-1-dev \
+            libssl-dev \
+            pkg-config \
+            python3-pil
+      - name: Build release binary
+        run: cargo build --release
+      - name: Build packages
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version='0.0.0-dev'
+          if [ "${tag#v}" != "$tag" ]; then
+            version="${tag#v}"
+            cargo_version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
+            if [ "$cargo_version" != "$version" ]; then
+              echo "tag $tag 与 Cargo.toml 版本 $cargo_version 不一致，请先更新 Cargo.toml 的 version" >&2
+              exit 1
+            fi
+          fi
+          sh installer/build-linux.sh "$version"
+      - name: Upload packages artifact
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            target/installer/markreader_*_amd64.deb
+            target/installer/markreader-v*-linux-x86_64.tar.gz
+      - name: Upload packages to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            target/installer/markreader_*_amd64.deb
+            target/installer/markreader-v*-linux-x86_64.tar.gz
+          fail_on_unmatched_files: true
+          generate_release_notes: true
